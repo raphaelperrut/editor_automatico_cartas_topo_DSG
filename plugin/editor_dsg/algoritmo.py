@@ -10,6 +10,8 @@ from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingExce
                        QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterString,
                        QgsProject, QgsProjUtils, QgsRasterLayer)
 
+from . import padroes
+
 
 def python_do_qgis():
     """O Python que acompanha o QGIS; dentro do QGIS do Windows, sys.executable é o próprio programa."""
@@ -79,6 +81,8 @@ class EditarCarta(QgsProcessingAlgorithm):
                 "Rodapé: escreva em cada fase da produção quem a executou e quando, como em 1º CGEO;03/2024. "
                 "Para mais de um executante, separe com +. A fase vazia sai como 'Não informado'.\n\n"
                 "Nome da carta: sem preencher, a carta leva o MI da folha.\n\n"
+                "Informações técnicas: datas de criação e de edição, PEC planimétrico e altimétrico, especificação técnica e origem dos "
+                "dados altimétricos. Os campos já vêm com o texto padrão; troque o que for diferente nesta folha. O editor não mede o PEC.\n\n"
                 "Dados da folha (opcional): arquivo JSON com nome, fases de produção e informações técnicas. "
                 "Há um modelo em exemplos/folha_modelo.json, na pasta do plugin.\n\n"
                 "Ajuste à mão: a pasta de saída recebe um GeoPackage com os nomes já posicionados nos atributos oficiais "
@@ -97,6 +101,10 @@ class EditarCarta(QgsProcessingAlgorithm):
             q.setHelp("Exemplo: 1º CGEO;03/2024. Para mais de um executante, separe com +: 1º CGEO;03/2024 + DSG;05/2024. "
                       "Vazio sai como 'Não informado'.")
             self.addParameter(q)
+        for chave, _, campo, titulo, _ in padroes.INFO:
+            data = chave in padroes.FORMATO_DATA
+            self.addParameter(QgsProcessingParameterString(campo, f"Informações técnicas: {titulo}",
+                                                           defaultValue=None if data else padroes.padrao(chave), optional=True))
         self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha em JSON (opcional; os campos acima valem mais)", extension="json", optional=True))
         self.addParameter(QgsProcessingParameterEnum(self.ESCALA, "Escala da carta", [
             "Automática (pelos vetores)" if e is None else f"1:{e}.000" for e in ESCALAS], defaultValue=0))
@@ -130,6 +138,11 @@ class EditarCarta(QgsProcessingAlgorithm):
         for chave, fase in FASES:
             if txt(chave).strip():
                 cmd += ["--fase", f"{fase}={txt(chave).strip()}"]
+        for chave, opcao, campo, _, _ in padroes.INFO:
+            valor = txt(campo).strip()
+            # o texto padrão da tela não é passado, para não valer mais que o JSON da folha
+            if valor and (chave in padroes.FORMATO_DATA or valor != padroes.padrao(chave)):
+                cmd += [f"{opcao}={valor}"]
         escala = ESCALAS[self.parameterAsEnum(parameters, self.ESCALA, context)]
         cmd += ["--escala", str(escala)] if escala else []
         cmd += ["--dpi", str(RESOLUCOES[self.parameterAsEnum(parameters, self.DPI, context)])]

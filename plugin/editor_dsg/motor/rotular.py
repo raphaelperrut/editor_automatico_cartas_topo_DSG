@@ -225,45 +225,75 @@ def _corpo_area(geom_mm2):
     return 18
 
 
-def _areas_especiais(b, tela, fundo, moldura_geom, escala, ocupadas):
-    """Só a unidade que ocupa a maior parte da folha recebe nome, em até 3 linhas, no lugar mais limpo."""
+def _areas_especiais(b, tela, fundo, moldura_geom, escala, tracos):
+    """Só a unidade que ocupa a maior parte da folha recebe nome, em até 3 linhas, no lugar mais limpo em terra.
+
+    Vale a mesma proibição dos demais nomes: nada sobre água, símbolo, linha de energia ou outro texto (número da grade
+    incluído). Sem lugar assim, o nome não entra. Devolve (itens colocados, itens sem lugar).
+    """
     lyr = b["llp_limite_especial_a"]
     k = [f.name() for f in lyr.fields()]
     mud = {f.id(): {k.index("texto_edicao"): None} for f in lyr.getFeatures()}
     partes = [(f, f.geometry().intersection(moldura_geom)) for f in lyr.getFeatures() if not _vazio(f["nome"])]
+    postos, fora = [], []
     if partes:
         f, g = max(partes, key=lambda p: p[1].area())
         # corpo 10 no treino, mesmo em área maior que o limite da norma para 18
         texto = texto_da_carta(f["nome"], classe="llp_limite_especial_a")
-        fnt = ps.fonte("Condensed", 10)
-        q = quebrar(texto, 3 if len(texto) > 34 else 2 if len(texto) > 16 else 1) or texto
-        w, h = ps.medir(q, fnt)
+        item = {"texto": texto, "nome": str(f["nome"]), "classe": "llp_limite_especial_a"}
         # longe das manchas urbanas, onde o nome cobriria outros
         urbana = [u.geometry() for u in b["cobter_area_edificada_a"].getFeatures()]
         livre = g.difference(QgsGeometry.unaryUnion(urbana).buffer(4 * escala, 4)) if urbana else g
+        motores = []
+        for area in (livre, g):
+            if not area.isEmpty():
+                motores.append(QgsGeometry.createGeometryEngine(area.constGet()))
+                motores[-1].prepareGeometry()
         x0, y0, x1, y1 = tela.caixa(g)
-        xs, ys = np.meshgrid(np.arange(x0 + 60, x1 - w - 60, 60), np.arange(y0 + 60, y1 - h - 60, 60))
-        xs, ys = xs.ravel(), ys.ravel()
-        if len(xs):
-            nota = sum(p * ps.soma(fundo[c], xs - 10, ys - 10, xs + w + 10, ys + h + 10) / (w * h) * 10 for c, p in
-                       (("cheio", -4), ("linha", -4), ("energia", -4), ("agua", -2), ("curva", -1), ("texto_fixo", -8)))
-            nota = nota - 0.4 * np.hypot((xs + w / 2 - (x0 + x1) / 2) / (x1 - x0), (ys + h / 2 - (y0 + y1) / 2) / (y1 - y0))
-            motores = []
-            for area in (livre, g):
-                if not area.isEmpty():
-                    motores.append(QgsGeometry.createGeometryEngine(area.constGet()))
-                    motores[-1].prepareGeometry()
-            ordem = np.argsort(-nota)
-            for mot, j in ((m, j) for m in motores for j in ordem):
-                cantos = [QgsPointXY(*tela.utm(xs[j] + a * w, ys[j] + c * h)) for a, c in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        ideal = 3 if len(texto) > 34 else 2 if len(texto) > 16 else 1
+        # folga em pixels: 1,2 mm, porque os acentos passam da caixa medida. Sem lugar no corpo 10, tenta menor
+        for corpo, folga in ((10, 14), (8, 12), (7, 10)):
+            fnt = ps.fonte("Condensed", corpo)
+            cands = []
+            for nl in (1, 2, 3):
+                q = quebrar(texto, nl)
+                if q is None:
+                    continue
+                w, h = ps.medir(q, fnt)
+                xs, ys = np.meshgrid(np.arange(x0 + 20, x1 - w - 20, 20), np.arange(y0 + 20, y1 - h - 20, 20))
+                xs, ys = xs.ravel(), ys.ravel()
+                if not len(xs):
+                    continue
+
+                def cobre(plano, m=folga):
+                    return ps.soma(fundo[plano], xs - m, ys - m, xs + w + m, ys + h + m)
+
+                bom = np.ones(len(xs), bool)
+                for plano in ("simbolo", "texto_fixo", "energia_l", "rio", "fora"):
+                    bom &= cobre(plano) <= (0 if plano == "fora" else TOLERA)
+                bom &= cobre("traco") <= tracos * w * h
+                nota = sum(p * ps.soma(fundo[c], xs - 10, ys - 10, xs + w + 10, ys + h + 10) / (w * h) * 10 for c, p in
+                           (("cheio", -4), ("linha", -4), ("curva", -1)))
+                nota = nota - 3.0 * (cobre("grade") > TOLERA) - 0.3 * abs(nl - ideal)
+                nota = nota - 0.4 * np.hypot((xs + w / 2 - (x0 + x1) / 2) / (x1 - x0), (ys + h / 2 - (y0 + y1) / 2) / (y1 - y0))
+                cands += [(float(nota[j]), float(xs[j]), float(ys[j]), w, h, q, "C") for j in np.flatnonzero(bom)]
+            cands.sort(key=lambda c: -c[0])
+            for mot, c in ((m, c) for m in motores for c in cands):
+                _, x, y, w, h, q, _ = c
+                cantos = [QgsPointXY(*tela.utm(x + a * w, y + e * h)) for a, e in ((0, 0), (1, 0), (1, 1), (0, 1))]
                 quadro = QgsGeometry.fromPolygonXY([cantos])  # em variável: o motor guarda só o ponteiro
                 if mot.contains(quadro.constGet()):
-                    ux, uy = tela.utm(xs[j], ys[j] + h + 8)
+                    ux, uy = tela.utm(x, y + h + 8)
                     mud[f.id()] = {k.index("texto_edicao"): q, k.index("label_x"): float(ux), k.index("label_y"): float(uy),
-                                   k.index("tamanho_txt"): 10, k.index("justificativa_txt"): 2}
-                    ocupadas.append((xs[j], ys[j], xs[j] + w, ys[j] + h))
+                                   k.index("tamanho_txt"): corpo, k.index("justificativa_txt"): 2}
+                    postos.append({**item, "cand": [c], "j": 0})
                     break
+            if postos:
+                break
+        if not postos:
+            fora.append(item)
     lyr.dataProvider().changeAttributeValues(mud)
+    return postos, fora
 
 
 def _setas(nomes, principais, agua, moldura_geom, escala, evitar, faixa_mm):
@@ -658,7 +688,6 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     ocupadas = []
     corregos, corregos_fora = _corregos(b, tela, masc, fixo, moldura_geom, escala, lim)
     fundo = ps.fundo_de(tela.img, fixo)
-    _areas_especiais(b, tela, fundo, moldura_geom, escala, ocupadas)
     # o número da rodovia some se um nome encostar no escudo
     for f in b["edicao_identificador_trecho_rod_p"].getFeatures():
         for p in f.geometry().vertices():
@@ -679,6 +708,12 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     fora_dela = Image.new("L", (fixo.shape[1], fixo.shape[0]), 1)
     ImageDraw.Draw(fora_dela).polygon([tela.px(p.x(), p.y()) for p in anel], fill=0)
     fundo["fora"] = integral(np.asarray(fora_dela, np.uint8))
+    areas, areas_fora = _areas_especiais(b, tela, fundo, moldura_geom, escala, lim["tracos_sob_nome_max"])
+    toques_area = _conferir(areas, fundo)  # antes de o próprio nome virar texto fixo
+    for i in areas:
+        _, x, y, w, h = i["cand"][0][:5]
+        fixo[max(0, int(y) - 10):int(y + h) + 10, max(0, int(x) - 10):int(x + w) + 10] = 1
+    fundo["texto_fixo"] = integral(fixo)
     itens, sem_tipo = [], set(REGRAS["sem_nome"]["tipos"])
     for classe in CLASSES:
         lyr = b[classe]
@@ -737,7 +772,7 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     movidas, tiradas = _vegetacao(b, tela, postos, fundo, escala)
     for c in comp._obra.camadas_carta:
         c.reload()
-    toques = _conferir(postos, fundo)
+    toques = {n: v + toques_area[n] for n, v in _conferir(postos, fundo).items()}
     registrar(f"  ok   nomes: {len(postos)} colocados, {len(fora)} sem lugar, {len(improvaveis)} omitidos pela seleção, "
               f"{total - unicos} repetidos no mesmo conjunto")
     registrar(f"  ok   cursos d'água de margem simples: {corregos} nomes colocados, {len(corregos_fora)} sem trecho livre")
@@ -746,5 +781,5 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
               f"{tiradas} retiradas")
     return {"sobreposicoes": toques, "colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
                           for i in postos],
-            "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora] + corregos_fora,
+            "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora + areas_fora] + corregos_fora,
             "omitidos": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in improvaveis]}

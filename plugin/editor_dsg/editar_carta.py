@@ -5,6 +5,8 @@ Uso:
   python3 editar_carta.py ENTRADA SAIDA [--dados folha.json] [--inom SC-22-Z-B-III-1-NE] [--nome "Nome da carta"]
                           [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300|400|500]
                           [--escala 25|50|100] [--fase "Imageamento=1º CGEO;03/2024"] ...
+                          [--data-criacao MM/AAAA] [--data-edicao DD/MM/AAAA] [--pec-planimetrico A] [--pec-altimetrico A]
+                          [--especificacao "..."] [--origem-altimetrica "..."]
 
 ENTRADA  pasta com os shapefiles de UMA folha, o .zip do BDGEx ou o .gpkg do generalizador
 SAIDA    pasta onde ficam <INOM>.tif, <INOM>.pdf, <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
@@ -27,6 +29,9 @@ warnings.simplefilter("ignore")
 AQUI = os.path.dirname(os.path.abspath(__file__))
 TERCEIROS = os.path.join(AQUI, "terceiros")
 sys.path.insert(0, os.path.join(AQUI, "motor"))
+sys.path.insert(0, AQUI)
+
+import padroes  # noqa: E402
 
 UFS = dict(AC="Acre", AL="Alagoas", AM="Amazonas", AP="Amapá", BA="Bahia", CE="Ceará", DF="Distrito Federal", ES="Espírito Santo",
            GO="Goiás", MA="Maranhão", MG="Minas Gerais", MS="Mato Grosso do Sul", MT="Mato Grosso", PA="Pará", PB="Paraíba",
@@ -37,13 +42,11 @@ UFS = dict(AC="Acre", AL="Alagoas", AM="Amazonas", AP="Amapá", BA="Bahia", CE="
 FASES = ("Imageamento", "Processamento Digital de Imagens", "Aquisição Vetorial", "Reambulação", "Validação", "Edição")
 NAO_INFORMADO = "Não informado"
 
-# sem o JSON da folha, a margem diz que o dado não foi informado, em vez de declarar uma precisão que ninguém mediu
+# os demais itens das informações técnicas (datas, PEC, especificação, origem da altimetria) estão em padroes.py
 PADRAO = {
     "edicao_produto": "1-DSG", "licenca_produto": "CC-BY-SA 4.0",
     "fases": [],
-    "info_tecnica": {"data_criacao": time.strftime("%m/%Y"), "datum_vertical": "Não informado",
-                     "pec_planimetrico": "Não informado", "pec_altimetrico": "Não informado", "origem_dados_altimetricos": "Não informado",
-                     "dados_terceiros": []},
+    "info_tecnica": {"datum_vertical": NAO_INFORMADO, "dados_terceiros": []},
 }
 
 
@@ -197,6 +200,22 @@ def juntar_fases(do_json, informadas):
     return saida + [{"nome": extras[c], "executantes": e} for c, e in achadas.items() if e]
 
 
+def juntar_info(do_json, digitados):
+    """Informações técnicas: vale o que foi digitado, depois o JSON, depois o padrão. Devolve (dados, chaves no padrão)."""
+    info = {**PADRAO["info_tecnica"], **{k: v for k, v in (do_json or {}).items() if v not in (None, "", "MM/AAAA", "DD/MM/AAAA")}}
+    no_padrao = []
+    for chave, opcao, _, _, _ in padroes.INFO:
+        valor = (digitados.get(chave) or "").strip()
+        if valor:
+            info[chave] = valor
+        elif chave not in info:
+            info[chave] = padroes.padrao(chave)
+            no_padrao.append(chave)
+        if chave in padroes.FORMATO_DATA and not padroes.data_valida(str(info[chave])):
+            raise SystemExit(f"ERRO: data não reconhecida em {opcao}: \"{info[chave]}\". Use MM/AAAA ou DD/MM/AAAA")
+    return info, no_padrao
+
+
 def conferir_saidas(arquivos):
     """No Windows, um arquivo aberto em outro programa não pode ser regravado: melhor avisar antes de trabalhar."""
     for arq in arquivos:
@@ -230,6 +249,8 @@ def main():
     p.add_argument("--nome", help="nome da carta (padrão: o do JSON ou, na falta dele, o MI)")
     p.add_argument("--fase", action="append", metavar="FASE=EXECUTANTE;MM/AAAA",
                    help="fase da produção para a tabela do rodapé; repita para cada fase e separe vários executantes com +")
+    for chave, opcao, _, titulo, _ in padroes.INFO:
+        p.add_argument(opcao, dest=chave, help=f"{titulo}" + ("" if chave in padroes.FORMATO_DATA else f" (padrão: {padroes.padrao(chave)})"))
     p.add_argument("--municipio")
     p.add_argument("--uf")
     p.add_argument("--dpi", type=int, choices=(300, 400, 500), default=400, help="resolução de saída (padrão: 400)")
@@ -248,6 +269,7 @@ def main():
     dados = json.loads(json.dumps(PADRAO))
     if a.dados:
         dados.update(json.load(open(a.dados, encoding="utf-8")))
+    dados["info_tecnica"], dados["info_no_padrao"] = juntar_info(dados.get("info_tecnica"), vars(a))
     temp = tempfile.mkdtemp(prefix="editor_dsg_")
     os.makedirs(a.saida, exist_ok=True)
     etapa(2, "lendo a entrada")
@@ -346,6 +368,14 @@ def fechar(gpkg):
 def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
     L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s, a {dpi} dpi. Rascunho automático: revisar antes de publicar.", "",
          "## Arquivos", ""] + [f"- {os.path.basename(v)}" for v in saidas.values()] + [f"- {os.path.basename(base)}.gpkg (edição em vetor)", ""]
+    if dados.get("info_tecnica"):
+        info, no_padrao = dados["info_tecnica"], dados.get("info_no_padrao", [])
+        L += ["## Informações técnicas", ""]
+        for chave, _, _, titulo, _ in padroes.INFO:
+            L.append(f"- {titulo.split(' (')[0]}: {info[chave]}" + (" (padrão do editor, não informado para esta folha)" if chave in no_padrao else ""))
+        if any(c.startswith("pec_") for c in no_padrao):
+            L.append("- O editor não mede o PEC: confirme a classe antes de publicar.")
+        L.append("")
     if conv:
         L += ["## Conversão", "", f"- Feições gravadas: {conv.get('gravadas')}"]
         for chave, titulo in (("sem_classe", "Classes sem correspondência na EDGV Topo 1.4"),

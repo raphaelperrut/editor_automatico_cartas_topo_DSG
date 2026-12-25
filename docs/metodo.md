@@ -33,7 +33,7 @@ As abreviações saíram da comparação entre o nome no vetor e o texto impress
 
 ## Validação
 
-Medidas da versão 0.4.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+Medidas da versão 0.4.1. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
 
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|

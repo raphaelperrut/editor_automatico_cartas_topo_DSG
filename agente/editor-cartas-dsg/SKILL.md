@@ -15,14 +15,19 @@ você prepara os dados da folha, confere e corrige. **Nunca altere os dados de e
 2. Antes de rodar, pergunte de uma vez só:
    - executante e data (MM/AAAA) de cada fase da produção: Imageamento, Processamento Digital de Imagens, Aquisição
      Vetorial, Reambulação, Validação e Edição. Pode haver mais de um executante por fase;
-   - nome da carta. Sem resposta, não passe `--nome`: a carta leva o MI (como 1644-1).
+   - nome da carta. Sem resposta, não passe `--nome`: a carta leva o MI (como 1644-1);
+   - data de criação (MM/AAAA), data de edição (DD/MM/AAAA), PEC planimétrico e altimétrico, especificação técnica e
+     origem dos dados altimétricos. Sem resposta valem os padrões: mês atual, hoje, A, A, ET-RDG versão 1.0
+     (EB80-N-72.006) e GLO-30 com correção do dossel.
 
-   Não invente: fase sem resposta sai como "Não informado". Datum vertical, PEC e origem dos dados vão no JSON, a partir
-   de `editor_dsg/exemplos/folha_modelo.json`.
+   Não invente: fase sem resposta sai como "Não informado". Datum vertical e dados de terceiros vão no JSON, a
+   partir de `editor_dsg/exemplos/folha_modelo.json`. O editor não mede o PEC: se ele sair no padrão, diga isso na entrega.
 3. Rode, com pasta de saída fora da de entrada:
    - Windows: `rodar.bat ENTRADA SAIDA --nome "Nome" --fase "Imageamento=1º CGEO;03/2024" --dados folha.json` (acha o
      QGIS sozinho).
    - Linux: `python3 editor_dsg/editar_carta.py` com os mesmos argumentos.
+   - Informações técnicas: `--data-criacao`, `--data-edicao`, `--pec-planimetrico`, `--pec-altimetrico`,
+     `--especificacao`, `--origem-altimetrica`.
    - Um `--fase` por fase; vários executantes separados por ` + `. `--nome`, `--fase` e `--dados` são opcionais.
    - Resolução: 400 dpi por padrão; `--dpi 300` ou `--dpi 500` se a pessoa pedir.
    - Leva de 1 a 2 minutos e pede uns 5 GB de memória livre por folha. Uma por vez, salvo se houver memória de sobra.
