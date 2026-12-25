@@ -11,16 +11,30 @@ import os
 
 import numpy as np
 from osgeo import gdal
-from qgis.core import NULL, QgsFeatureRequest, QgsGeometry, QgsPointXY
+from qgis.core import NULL, QgsFeatureRequest, QgsGeometry, QgsPointXY, QgsWkbTypes
 
 import montar as mt
+import obstaculos as ob
 import posicao as ps
 from textos import REGRAS, quebrar, texto_da_carta
 
 CLASSES = ("constr_edificacao_a", "constr_edificacao_p", "constr_deposito_a", "constr_deposito_p", "constr_ocupacao_solo_a",
            "constr_ocupacao_solo_p", "constr_extracao_mineral_a", "constr_extracao_mineral_p", "infra_elemento_energia_a",
            "infra_elemento_infraestrutura_p", "llp_localidade_p", "constr_area_uso_especifico_a")
+# nomes que o estilo oficial poria sobre a feição; o texto vem pronto do vetor. (corpo, fonte, prioridade, aceita ficar na água)
+PRONTOS = {
+    "elemnat_ponto_cotado_p": (8, "Condensed", 5, False),
+    "infra_elemento_viario_l": (6, "CondensedItalic", 2.4, True),
+    "infra_pista_pouso_l": (7, "Condensed", 2.2, False),
+    "elemnat_ilha_a": (6, "CondensedItalic", 2.0, True),
+    "elemnat_toponimo_fisiografico_natural_p": (7, "CondensedItalic", 1.6, True),
+    "elemnat_elemento_hidrografico_p": (6, "Condensed", 1.8, True),
+    "constr_ocupacao_solo_l": (6, "Condensed", 1.2, False),
+    "infra_elemento_infraestrutura_l": (6, "Condensed", 1.2, False),
+}
 PX_MM = 300 / 25.4
+# tolerância em pixels: o halo do desenho e o serrilhado das máscaras encostam na caixa do nome
+TOLERA = 3
 
 
 def _vazio(v):
@@ -51,21 +65,26 @@ class _Tela:
 
 
 def _desenhos(comp, pasta):
-    """Carta sem nomes e os textos que não são colocados aqui (cotas, vegetação, grade)."""
+    """Carta sem nomes, os textos que não são colocados aqui (vegetação à parte) e as máscaras do que não se cobre."""
     cam = comp._obra.camadas_carta
     lig = {c.id() for c in cam if c.labeling() is not None and c.labelsEnabled()}
+    nossas = set(CLASSES) | set(PRONTOS) | {"llp_limite_especial_a", "cobter_massa_dagua_a", "elemnat_trecho_drenagem_l"}
+
+    def tela(nome):
+        t = _Tela(mt._imagem(comp, os.path.join(pasta, nome + ".tif"), 300))
+        for e in (".tif", ".tfw", ".tif.aux.xml"):
+            if os.path.exists(os.path.join(pasta, nome + e)):
+                os.remove(os.path.join(pasta, nome + e))
+        return t
+
     mt._rotulos(cam, lambda c: False)
-    a = _Tela(mt._imagem(comp, os.path.join(pasta, "_sem.tif"), 300))
-    mt._rotulos(cam, lambda c: c.id() in lig and c.name() not in CLASSES and c.name() not in
-                ("llp_limite_especial_a", "cobter_massa_dagua_a"))
-    b = _Tela(mt._imagem(comp, os.path.join(pasta, "_fixos.tif"), 300))
+    a = tela("_sem")
+    masc = ob.mascaras(comp, lambda: tela("_grupo").img)
+    mt._rotulos(cam, lambda c: c.id() in lig and c.name() not in nossas and c.name() != "edicao_simb_vegetacao_p")
+    b = tela("_fixos")
     mt._rotulos(cam, lambda c: c.id() in lig)
     fixo = (np.abs(b.img.astype(np.int16) - a.img).max(2) > 40).astype(np.uint8)
-    for n in ("_sem", "_fixos"):
-        for e in (".tif", ".tfw", ".tif.aux.xml"):
-            if os.path.exists(os.path.join(pasta, n + e)):
-                os.remove(os.path.join(pasta, n + e))
-    return a, fixo
+    return a, fixo, masc
 
 
 def _agrupar(itens, escala=25):
@@ -103,30 +122,53 @@ def _selecionar(itens, corte=0.4):
     return fica, fora
 
 
-def _escolher(itens, fundo, moldura_px, pesos, varreduras=6):
-    """Escolha conjunta das posições: melhora um nome por vez, dado onde estão os outros."""
-    X0, Y0, X1, Y1 = moldura_px
-    centros = np.array([(i["cx"], i["cy"]) for i in itens])
+def _escolher(itens, fundo, pesos, alcance=48, tracos=0.05, varreduras=6):
+    """Escolha conjunta das posições: melhora um nome por vez, dado onde estão os outros.
+
+    Uma posição que cobre edificação, outro símbolo, outro texto ou água não entra na disputa. Cruzar a grade, linha de
+    energia, limite ou via custa caro, mas é aceito quando não há lugar melhor.
+    """
+    centros = np.array([(i["cx"], i["cy"]) for i in itens]) if itens else np.zeros((0, 2))
     for it in itens:
         d = np.hypot(centros[:, 0] - it["cx"], centros[:, 1] - it["cy"])
         outras = centros[(d > 3) & (d < 500)]
         C = []
+        pronto = it["texto"].count("\n") + 1
         for nl in (1, 2, 3):
-            q = quebrar(it["texto"], nl)
-            if q is None or (nl == 3 and len(it["texto"]) < 24):
+            if pronto > 1 or it.get("linhas"):
+                q = it["texto"] if nl == pronto else None
+            else:
+                q = quebrar(it["texto"], nl)
+            if q is None or (nl == 3 and pronto == 1 and len(it["texto"]) < 24):
                 continue
             w, h = ps.medir(q, it["fonte"])
-            cands = ps.candidatas(it["caixa"], w, h)
+            cands = [c for cx in it.get("caixas", [it["caixa"]]) for c in ps.candidatas(cx, w, h, alcance)]
             x, y, F = ps.atributos(cands, w, h, nl, fundo, it["caixa"], outras)
-            nota = F @ pesos[it["grupo"]] - 6.0 * F[:, ps.CAMPOS.index("texto_fixo")]
-            for j in np.flatnonzero((x > X0) & (y > Y0) & (x + w < X1) & (y + h < Y1)):
-                C.append((nota[j], x[j], y[j], w, h, q, cands[j][3], F[j, 0], F[j, ps.CAMPOS.index("texto_fixo")]))
+
+            def cobre(plano):
+                return ps.soma(fundo[plano], x - 2, y - 2, x + w + 2, y + h + 2)
+
+            ruim = (cobre("simbolo") > TOLERA) | (cobre("texto_fixo") > TOLERA) | (cobre("energia_l") > 0)
+            if not it.get("forcar"):
+                ruim |= cobre("traco") > (0 if it["classe"] == "infra_elemento_viario_l" else tracos * w * h)
+            if not it.get("na_agua"):
+                ruim |= cobre("rio") > TOLERA
+            nota = F @ pesos[it["grupo"]] - 3.0 * (cobre("grade") > TOLERA) - 0.5 * (cobre("traco") > TOLERA) - 15.0 * cobre("traco") / (w * h)
+            if it.get("forcar"):
+                # número de cota: o mais perto possível do ponto, à direita ou acima
+                lado, desl = np.array([c[3] for c in cands]), F[:, ps.CAMPOS.index("deslocamento")]
+                nota = -20.0 * ruim - 2.0 * F[:, ps.CAMPOS.index("folga")] - 2.0 * (cobre("grade") > TOLERA) \
+                    - 25.0 * cobre("traco") / (w * h) - 0.3 * desl - 0.4 * (lado == "E") - 0.2 * (lado == "B") - 30.0 * (lado == "C")
+                ruim = np.zeros(len(ruim), bool)
+            for j in np.flatnonzero(~ruim & (cobre("fora") == 0)):
+                C.append((nota[j], x[j], y[j], w, h, q, cands[j][3]))
         C.sort(key=lambda c: -c[0])
-        C = C[:90]
+        C = C[:150]
         it["cand"] = C
-        it["B"] = np.array([(c[1] - 4, c[2] - 3, c[1] + c[3] + 4, c[2] + c[4] + 3) for c in C]) if C else np.zeros((0, 4))
+        it["B"] = np.array([(c[1] - 5, c[2] - 5, c[1] + c[3] + 5, c[2] + c[4] + 5) for c in C]) if C else np.zeros((0, 4))
         it["U"] = np.array([c[0] for c in C])
         it["j"] = 0 if C else None
+    presos = [i for i in itens if i["j"] is None]
     itens = [i for i in itens if i["j"] is not None]
     itens.sort(key=lambda i: -i["prioridade"])
     n = len(itens)
@@ -156,25 +198,24 @@ def _escolher(itens, fundo, moldura_px, pesos, varreduras=6):
     for _ in range(varreduras):
         if not passada():
             break
-    # o que ainda se sobrepõe, ou cobre edificação ou outro texto, sai: primeiro o menos importante
+    # o que ainda se sobrepõe sai: primeiro o menos importante
     fora = []
     for i in range(n - 1, -1, -1):
-        c = itens[i]["cand"][itens[i]["j"]]
         viz = np.flatnonzero(ativos)
         viz = viz[viz != i]
-        if (len(viz) and sobre(atual[i][None], atual[viz]).any()) or c[7] > 1.6 or c[8] > 0.35:
+        if len(viz) and not itens[i].get("forcar") and sobre(atual[i][None], atual[viz]).any():
             ativos[i] = False
             fora.append(i)
     passada()
     for i in reversed(fora):  # tenta devolver, agora com mais espaço
         it = itens[i]
         livre = ~sobre(it["B"], atual[ativos]).any(1) if ativos.any() else np.ones(len(it["B"]), bool)
-        bons = [j for j in np.flatnonzero(livre) if it["cand"][j][7] <= 1.6 and it["cand"][j][8] <= 0.35]
-        if bons:
+        bons = np.flatnonzero(livre)
+        if len(bons):
             it["j"] = max(bons, key=lambda j: it["U"][j])
             atual[i] = it["B"][it["j"]]
             ativos[i] = True
-    return [it for i, it in enumerate(itens) if ativos[i]], [it for i, it in enumerate(itens) if not ativos[i]]
+    return [it for i, it in enumerate(itens) if ativos[i]], [it for i, it in enumerate(itens) if not ativos[i]] + presos
 
 
 def _corpo_area(geom_mm2):
@@ -225,8 +266,63 @@ def _areas_especiais(b, tela, fundo, moldura_geom, escala, ocupadas):
     lyr.dataProvider().changeAttributeValues(mud)
 
 
-def _rios(b, tela, moldura_geom, escala, ocupadas):
-    """Nome do rio de margem dupla: uma vez, espaçado, onde a água é mais larga. Setas de corrente."""
+def _setas(nomes, principais, agua, moldura_geom, escala, evitar, faixa_mm):
+    """Seta de corrente só onde o rio cruza a borda da folha, do lado de dentro.
+
+    Uma por travessia. O sentido é o da linha original do trecho, que na EDGV vai da nascente para a foz.
+    """
+    mm = escala
+    contorno = moldura_geom.convertToType(QgsWkbTypes.LineGeometry, True)
+    margem = QgsGeometry(agua.constGet().boundary())
+    setas = []
+    for nome in principais:
+        linhas = nomes[nome]
+        tronco = QgsGeometry.unaryUnion(linhas).mergeLines()
+        pontos = []
+        for p in (tronco.asGeometryCollection() if tronco.isMultipart() else [tronco]):
+            if p.length() < faixa_mm[1] * mm:
+                continue
+            encontro = contorno.intersection(p)
+            cruza = [QgsPointXY(v.x(), v.y()) for v in encontro.vertices()] if not encontro.isEmpty() else []
+            # o vetor da folha termina na moldura e pode parar um pouco antes dela
+            pts = p.asPolyline()
+            cruza += [v for v in (pts[0], pts[-1]) if contorno.distance(QgsGeometry.fromPointXY(v)) < 1.0 * mm]
+            pontos += [(p, v) for v in cruza]
+        for p, v in pontos:
+            onde = p.lineLocatePoint(QgsGeometry.fromPointXY(v))
+            melhor = None
+            for sentido in (1, -1):
+                for d in np.arange(faixa_mm[0], faixa_mm[1], 2.0):
+                    s = onde + sentido * d * mm
+                    if not 0 < s < p.length():
+                        break
+                    eixo, antes = p.interpolate(s).asPoint(), p.interpolate(max(0, s - 2 * mm)).asPoint()
+                    az = math.radians(antes.azimuth(eixo) + 90)
+                    for lado in (0, 4, -4, 7, -7, 10, -10, 14, -14):  # sai do eixo quando há limite ou obra nele
+                        c = QgsGeometry.fromPointXY(QgsPointXY(eixo.x() + lado * mm * math.sin(az), eixo.y() + lado * mm * math.cos(az)))
+                        if not moldura_geom.contains(c) or not agua.contains(c):
+                            continue
+                        borda, folga = contorno.distance(c) / mm, margem.distance(c) / mm
+                        if borda < faixa_mm[0] * 0.8 or folga < 1.5:
+                            continue
+                        livre = evitar.distance(c) / mm if not evitar.isEmpty() else 99
+                        nota = min(livre, 4) * 4 + min(folga, 4) * 2 - 0.3 * borda - 0.2 * abs(lado)
+                        if melhor is None or nota > melhor[0]:
+                            melhor = (nota, c)
+            if melhor is None or any(melhor[1].distance(s[0]) < 40 * mm for s in setas):
+                continue
+            c = melhor[1]
+            g = min(linhas, key=c.distance)
+            g = QgsGeometry(g)
+            g.convertToSingleType()
+            s = g.lineLocatePoint(c)
+            a, z = g.interpolate(max(0, s - 2 * mm)), g.interpolate(min(g.length(), s + 2 * mm))
+            setas.append((c, {"simb_rot": round(a.asPoint().azimuth(z.asPoint())) % 360}))
+    return setas
+
+
+def _rios(b, moldura_geom, escala, faixa_mm):
+    """Nome do rio de margem dupla: uma vez, espaçado, onde a água é mais larga. Setas de corrente junto à borda."""
     dren, massa = b["elemnat_trecho_drenagem_l"], b["cobter_massa_dagua_a"]
     it = dren.fields().indexOf("texto_edicao")
     mud, nomes = {}, {}
@@ -238,12 +334,14 @@ def _rios(b, tela, moldura_geom, escala, ocupadas):
     dren.dataProvider().changeAttributeValues(mud)
     k = [f.name() for f in massa.fields()]
     massa.dataProvider().changeAttributeValues({f.id(): {k.index("texto_edicao"): None} for f in massa.getFeatures()})
-    agua = QgsGeometry.unaryUnion([f.geometry() for f in massa.getFeatures()]).intersection(moldura_geom.buffer(-150, 4))
+    agua_toda = QgsGeometry.unaryUnion([f.geometry() for f in massa.getFeatures()]).intersection(moldura_geom)
+    agua = agua_toda.intersection(moldura_geom.buffer(-150, 4))
     if agua.isEmpty():
         return
     margem = QgsGeometry(agua.constGet().boundary())
     mm = escala  # 1 mm na carta = `escala` metros
-    novos, setas = [], []
+    novos = []
+
     def comprimento(n):
         return sum(g.length() for g in nomes[n])
 
@@ -254,6 +352,10 @@ def _rios(b, tela, moldura_geom, escala, ocupadas):
     limites = [f.geometry() for c in ("llp_limite_legal_l", "edicao_limite_especial_l")
                for f in b[c].getFeatures()]
     limites = QgsGeometry.unaryUnion(limites) if limites else QgsGeometry()
+    # nem o nome nem a seta caem sobre ponte, barragem ou pista que cruza a água
+    obras = [f.geometry() for c in ("infra_elemento_viario_l", "infra_barragem_l", "infra_via_deslocamento_l", "edicao_grid_numerico_p")
+             for f in b[c].getFeatures() if f.geometry().intersects(agua)]
+    obras = QgsGeometry.unaryUnion(obras) if obras else QgsGeometry()
     for nome in principais:
         gs = nomes[nome]
         linha = QgsGeometry.unaryUnion(gs).mergeLines().intersection(agua)
@@ -261,43 +363,138 @@ def _rios(b, tela, moldura_geom, escala, ocupadas):
         if not partes:
             continue
         texto = nome.upper()
-        passo = 5.6 * mm  # largura média por letra, já com o espaçamento
-        comp = len(texto) * passo
         melhor = None
-        for p in partes:
-            curva = p.simplify(8 * mm).smooth(3)
-            total = curva.length()
-            if total < comp * 1.05:
-                continue
-            for ini in np.arange(0, total - comp, max(comp / 4, 200)):
-                t = curva.constGet().curveSubstring(ini, ini + comp) if hasattr(curva.constGet(), "curveSubstring") else None
-                if t is None:
+        # (corpo, espaçamento, mm por letra): letra menor só quando a grande encosta em limite, ponte ou número da grade
+        for corpo, espaco, passo, castigo in ((14, 2.0, 5.6, 0), (12, 1.2, 4.3, 8), (10, 0.6, 3.2, 16)):
+            comp = len(texto) * passo * mm
+            for p in partes:
+                curva = p.simplify(8 * mm).smooth(3)
+                total = curva.length()
+                if total < comp * 1.05:
                     continue
-                centro = QgsGeometry(t)
-                for desvio in (0, 6, -6, 12, -12, 20, -20):
-                    t = centro.offsetCurve(desvio * mm, 8, QgsGeometry.JoinStyleRound, 5) if desvio else centro
-                    if t.isEmpty() or t.isMultipart():
+                for ini in np.arange(0, total - comp, max(comp / 4, 200)):
+                    t = curva.constGet().curveSubstring(ini, ini + comp) if hasattr(curva.constGet(), "curveSubstring") else None
+                    if t is None:
                         continue
-                    larg = min(margem.distance(t.interpolate(t.length() * q)) for q in (0, 0.25, 0.5, 0.75, 1))
-                    reta = t.constGet().startPoint().distance(t.constGet().endPoint()) / comp
-                    nota = min(larg, 25 * mm) / mm + 40 * reta - abs(desvio) / 4
-                    if not limites.isEmpty() and limites.distance(t) < 4 * mm:
-                        nota -= 30
-                    if larg > 4 * mm and agua.contains(t) and (melhor is None or nota > melhor[0]):
-                        melhor = (nota, t)
-            for d in np.arange(35 * mm, total, 110 * mm):
-                a, c = curva.interpolate(d - 5).asPoint(), curva.interpolate(d + 5).asPoint()
-                if margem.distance(QgsGeometry.fromPointXY(c)) > 6 * mm:
-                    setas.append((QgsGeometry.fromPointXY(c), {"simb_rot": round(a.azimuth(c)) % 360}))
+                    centro = QgsGeometry(t)
+                    for desvio in (0, 6, -6, 12, -12, 20, -20):
+                        t = centro.offsetCurve(desvio * mm, 8, QgsGeometry.JoinStyleRound, 5) if desvio else centro
+                        if t.isEmpty() or t.isMultipart():
+                            continue
+                        larg = min(margem.distance(t.interpolate(t.length() * q)) for q in (0, 0.25, 0.5, 0.75, 1))
+                        reta = t.constGet().startPoint().distance(t.constGet().endPoint()) / comp
+                        nota = min(larg, 25 * mm) / mm + 40 * reta - abs(desvio) / 4 - castigo
+                        if not limites.isEmpty() and limites.distance(t) < 4 * mm:
+                            nota -= 30
+                        if not obras.isEmpty() and obras.distance(t) < 4 * mm:
+                            nota -= 60
+                        if larg > 4 * mm and agua.contains(t) and (melhor is None or nota > melhor[0]):
+                            melhor = (nota, t, corpo, espaco)
         if melhor:
             pts = [QgsPointXY(v) for v in melhor[1].vertices()] if melhor[1] else []
             if pts and pts[0].x() > pts[-1].x():
                 pts.reverse()
-            novos.append((QgsGeometry.fromPolylineXY(pts), {"texto_edicao": texto, "estilo_fonte": "Italic", "tamanho_txt": 14,
-                                                            "espacamento": 2.0, "cor": "#00a0df"}))
-            ocupadas.append(tela.caixa(melhor[1]))
+            novos.append((QgsGeometry.fromPolylineXY(pts), {"texto_edicao": texto, "estilo_fonte": "Italic", "tamanho_txt": melhor[2],
+                                                            "espacamento": melhor[3], "cor": "#00a0df"}))
     b.inserir("edicao_texto_generico_l", novos)
-    b.inserir("edicao_simb_direcao_corrente_p", [s for s in setas if all(s[0].distance(n[0]) > 12 * mm for n in novos)])
+    evitar = [g for g in (obras, limites) if not g.isEmpty()] + [n[0] for n in novos]
+    evitar = QgsGeometry.unaryUnion(evitar) if evitar else QgsGeometry()
+    b.inserir("edicao_simb_direcao_corrente_p", _setas(nomes, principais, agua_toda, moldura_geom, escala, evitar, faixa_mm))
+
+
+def _corregos(b, tela, masc, fixo, moldura_geom, escala, lim):
+    """Nome de curso d'água de margem simples: acompanha a linha, a 0,5 mm dela, no trecho reto e livre mais próximo do meio.
+
+    O estilo oficial escolhe o lugar sozinho e passa por cima de energia, edificação e grade. Aqui o lugar é testado nas
+    máscaras; se o rio inteiro não tiver um trecho livre, o nome fica de fora e vai para o relatório.
+    """
+    lyr, mm = b["elemnat_trecho_drenagem_l"], escala
+    it, grupos, limpar = lyr.fields().indexOf("texto_edicao"), {}, {}
+    for f in lyr.getFeatures():
+        if _vazio(f["texto_edicao"]):
+            continue
+        limpar[f.id()] = {it: None}
+        if f["tipo"] != 4 and f["visivel"] == 1:
+            g = grupos.setdefault(str(f["texto_edicao"]), [[], 6])
+            g[0].append(f.geometry())
+            g[1] = max(g[1], 6 if _vazio(f["tamanho_txt"]) else f["tamanho_txt"])
+    lyr.dataProvider().changeAttributeValues(limpar)
+    dentro = moldura_geom.buffer(-2 * mm, 4)
+    H, W = fixo.shape
+    novos, fora = [], []
+
+    def coberto(plano, C, R):
+        return plano[R, C].mean()
+
+    def _ao_longo(eixo, texto, corpo, reto_min):
+        fnt = ps.fonte("CondensedItalic", corpo)
+        comp, alt = fnt.getlength(texto) * 1.04 / PX_MM, 21 * corpo / 6 / PX_MM
+        achadas = []
+        for p in ([QgsGeometry(q) for q in eixo.asGeometryCollection()] if eixo.isMultipart() else [eixo]):
+            liso = p.simplify(0.8 * mm).smooth(2)
+            total = liso.length() / mm
+            if total < comp + 2:
+                continue
+            for ini in np.arange(1, total - comp - 1, 2.0):
+                base = QgsGeometry(liso.constGet().curveSubstring(ini * mm, (ini + comp) * mm))
+                pa, pz = base.interpolate(0).asPoint(), base.interpolate(base.length()).asPoint()
+                reto = pa.distance(pz) / (comp * mm)
+                if reto < reto_min or not dentro.contains(base):
+                    continue
+                if pa.x() > pz.x():  # lê-se da esquerda para a direita
+                    base = QgsGeometry.fromPolylineXY([QgsPointXY(v.x(), v.y()) for v in base.vertices()][::-1])
+                for lado in (1, -1):  # 1: acima da linha
+                    t = base.offsetCurve(lado * (lim["folga_ideal_mm"] + alt / 2) * mm, 6, QgsGeometry.JoinStyleRound, 5)
+                    if t.isEmpty() or t.isMultipart() or t.length() < 0.9 * comp * mm:
+                        continue
+                    n = int(comp * PX_MM / 2)
+                    e = [t.interpolate(t.length() * min(q / n, 0.9999)).asPoint() for q in range(n + 1)]
+                    x, y = tela.px(np.array([q.x() for q in e]), np.array([q.y() for q in e]))
+                    if x[0] > x[-1]:
+                        x, y = x[::-1], y[::-1]
+                    dx, dy = np.gradient(x), np.gradient(y)
+                    # acima de 25 graus de uma letra para a outra o QGIS desiste da curva e escreve na horizontal, noutro lugar
+                    rumo = np.unwrap(np.arctan2(dy, dx))
+                    letra = max(1, int(n / len(texto)))
+                    if len(rumo) > letra and np.abs(rumo[letra:] - rumo[:-letra]).max() > math.radians(16):
+                        continue
+                    m = np.hypot(dx, dy) + 1e-9
+                    s = np.arange(-alt / 2 * PX_MM - 2, alt / 2 * PX_MM + 3, 2)
+                    C = np.clip((x[:, None] - dy[:, None] / m[:, None] * s).round().astype(int), 0, W - 1)
+                    R = np.clip((y[:, None] + dx[:, None] / m[:, None] * s).round().astype(int), 0, H - 1)
+                    if coberto(masc["simbolo"], C, R) > 0.003 or coberto(fixo, C, R) > 0.003 or coberto(masc["energia_l"], C, R) > 0 \
+                            or coberto(masc["rio"], C, R) > 0.02:
+                        continue
+                    nota = 12 * reto + lado * 0.5 - 2 * (coberto(masc["grade"], C, R) > 0) - 30 * coberto(masc["traco"], C, R) \
+                        - 1.5 * abs((ini + comp / 2) / total - 0.5)
+                    achadas.append((nota, t, C, R))
+        return achadas
+
+    for texto, (linhas, corpo) in grupos.items():
+        eixo = QgsGeometry.unaryUnion(linhas).mergeLines()
+        nome_cands = _ao_longo(eixo, texto, corpo, 0.88)
+        if not nome_cands:
+            corpo = 6
+            nome_cands = _ao_longo(eixo, texto, corpo, 0.8)
+        nome_cands.sort(key=lambda c: -c[0])
+        postos = []
+        for nota, t, C, R in nome_cands:
+            if any(t.distance(o) < lim["corrego_repete_mm"] * mm for o in postos):
+                continue
+            postos.append(t)
+            # sobra nas pontas: se a linha for mais curta que o texto, o QGIS também desiste da curva
+            pts = t.extendLine(1.5 * mm, 1.5 * mm).densifyByDistance(0.7 * mm).asPolyline()
+            if pts[0].x() > pts[-1].x():
+                pts.reverse()
+            novos.append((QgsGeometry.fromPolylineXY(pts), {"texto_edicao": texto, "estilo_fonte": "Condensed Italic", "tamanho_txt": corpo,
+                                                            "espacamento": 0.0, "cor": "#00a0df"}))
+            for d in (-1, 0, 1):
+                fixo[np.clip(R + d, 0, H - 1), np.clip(C, 0, W - 1)] = 1
+                fixo[np.clip(R, 0, H - 1), np.clip(C + d, 0, W - 1)] = 1
+        if not postos:
+            fora.append({"texto": texto, "nome": texto, "classe": "elemnat_trecho_drenagem_l"})
+    b.inserir("edicao_texto_generico_l", novos)
+    return len(novos), fora
 
 
 def _serras(b, escala):
@@ -330,14 +527,136 @@ def _um_nome_por_conjunto(lyr, alcance=300):
     lyr.dataProvider().changeAttributeValues(mud)
 
 
+def _prontos(b, tela, moldura_geom, escala):
+    """Itens das classes cujo texto já vem do vetor (ponte, pista, praia, ilha, cota) e o estilo poria sobre a feição."""
+    itens = []
+    for classe, (pt, fam, prioridade, na_agua) in PRONTOS.items():
+        lyr = b[classe]
+        k = [f.name() for f in lyr.fields()]
+        cota = classe == "elemnat_ponto_cotado_p"
+        campo = "cota" if cota else "texto_edicao"
+        limpar = {}
+        for f in lyr.getFeatures():
+            if _vazio(f[campo]) or ("visivel" in k and f["visivel"] == 2):
+                continue
+            if not cota:
+                limpar[f.id()] = {k.index("texto_edicao"): None}
+            if classe == "elemnat_ilha_a":
+                limpar[f.id()][k.index("tamanho_txt")] = _corpo_area(f.geometry().area() / escala ** 2)
+            g = f.geometry().intersection(moldura_geom)
+            if g.isEmpty():
+                continue
+            corpo, peso = pt, fam
+            if cota and f["cota_mais_alta"] == 1:
+                corpo, peso = 10, "CondensedBold"
+            elif classe.startswith("elemnat_toponimo") and f["tipo"] == 12:
+                corpo = 6
+            elif classe == "elemnat_ilha_a":  # o vetor traz um corpo só, sem olhar o tamanho da ilha
+                corpo = _corpo_area(f.geometry().area() / escala ** 2)
+            elif classe == "elemnat_toponimo_fisiografico_natural_p" and not _vazio(f["tamanho_txt"]):
+                corpo = f["tamanho_txt"]
+            texto = str(int(round(float(f["cota"])))) if cota else str(f["texto_edicao"])
+            if classe == "elemnat_ilha_a":
+                texto = texto.upper()
+            caixas = []
+            if g.type() == 1:  # linha: ao lado do meio, ou de outro ponto dela
+                g1 = max(g.asGeometryCollection(), key=lambda p: p.length()) if g.isMultipart() else g
+                for q in (0.5, 0.25, 0.75, 0.0, 1.0):
+                    p = g1.interpolate(g1.length() * q).asPoint()
+                    c, r = tela.px(p.x(), p.y())
+                    caixas.append((c - 9, r - 9, c + 9, r + 9))
+                caixas.append(tela.caixa(g1))
+                p = g1.interpolate(g1.length() / 2).asPoint()
+            elif classe.endswith("_a"):
+                p = g.pointOnSurface().asPoint()
+                caixas.append(tela.caixa(g))
+            else:
+                p = g.centroid().asPoint()
+                c, r = tela.px(p.x(), p.y())
+                m = 5 if cota else 7
+                caixas.append((c - m, r - m, c + m, r + m))
+            c, r = tela.px(p.x(), p.y())
+            it = {"classe": classe, "fid": f.id(), "texto": texto, "grupo": "area" if classe.endswith("_a") else "ponto", "cx": c, "cy": r,
+                  "caixa": caixas[0], "caixas": caixas, "fonte": ps.fonte(peso, corpo), "nome": texto, "prioridade": prioridade,
+                  "tipo": 0, "na_agua": na_agua, "forcar": cota,
+                  "linhas": classe.startswith("elemnat_toponimo") and len(texto) < 20}
+            itens.append(it)
+        lyr.dataProvider().changeAttributeValues(limpar)
+    sem_cota = [i for i in itens if i["classe"] != "elemnat_ponto_cotado_p"]
+    return _agrupar(sem_cota, escala) + [i for i in itens if i["classe"] == "elemnat_ponto_cotado_p"]
+
+
+def _vegetacao(b, tela, postos, fundo, escala, alcance_mm=8):
+    """Sigla de vegetação ("Cerr") que cai sobre nome, símbolo, rio ou grade anda dentro da mancha; sem lugar, sai."""
+    lyr, manchas = b["edicao_simb_vegetacao_p"], b["cobter_vegetacao_a"]
+    nomes = np.array([i["B"][i["j"]] for i in postos]) if postos else np.zeros((0, 4))
+    fnt, mud, fora, feitas = ps.fonte(), {}, [], []
+    k = [f.name() for f in lyr.fields()]
+    voltas = [(0, 0)] + [(r * math.cos(a), r * math.sin(a)) for r in np.arange(1.5, alcance_mm + 0.1, 1.5) for a in np.arange(0, 6.28, 0.52)]
+    for f in lyr.getFeatures():
+        t = f["texto_edicao"]
+        if _vazio(t) or ("visivel" in k and f["visivel"] == 2):
+            continue
+        w, h = ps.medir(str(t), fnt)
+        g0 = f.geometry().centroid()
+        area = next((m.geometry() for m in manchas.getFeatures(QgsFeatureRequest().setFilterRect(g0.boundingBox().buffered(1)))
+                     if m.geometry().contains(g0)), None)
+        achou = None
+        for dx, dy in voltas:
+            p = QgsPointXY(g0.asPoint().x() + dx * escala, g0.asPoint().y() + dy * escala)
+            if area is not None and (dx or dy) and not area.contains(QgsGeometry.fromPointXY(p)):
+                continue
+            c, r = tela.px(p.x(), p.y())
+            cx = np.array([[c - w / 2 - 3, r - h / 2 - 5, c + w / 2 + 3, r + h / 2 + 5]])
+            if any(ps.soma(fundo[n], *cx.T)[0] > TOLERA for n in ("simbolo", "texto_fixo", "rio", "grade", "traco", "energia_l", "fora")):
+                continue
+            todas = np.vstack([nomes] + feitas) if feitas else nomes
+            if len(todas) and ((np.minimum(cx[0, 2], todas[:, 2]) > np.maximum(cx[0, 0], todas[:, 0])) &
+                               (np.minimum(cx[0, 3], todas[:, 3]) > np.maximum(cx[0, 1], todas[:, 1]))).any():
+                continue
+            achou = (p, cx, dx or dy)
+            break
+        if achou is None:
+            fora.append(f.id())
+            continue
+        feitas.append(achou[1])
+        if achou[2]:
+            g = QgsGeometry.fromPointXY(achou[0])
+            g.convertToMultiType()
+            mud[f.id()] = g
+    lyr.dataProvider().changeGeometryValues(mud)
+    lyr.dataProvider().deleteFeatures(fora)
+    return len(mud), len(fora)
+
+
+def _conferir(postos, fundo):
+    """Quantos nomes colocados ainda encostam em cada coisa. Vai para o relatório."""
+    c = {"outro nome": 0, "simbolo": 0, "rio": 0, "texto_fixo": 0, "energia_l": 0, "grade": 0, "traco": 0}
+    B = np.array([[*i["cand"][i["j"]][1:3], i["cand"][i["j"]][1] + i["cand"][i["j"]][3], i["cand"][i["j"]][2] + i["cand"][i["j"]][4]]
+                  for i in postos]) if postos else np.zeros((0, 4))
+    for n, i in enumerate(postos):
+        b = B[n]
+        o = (np.minimum(b[2], B[:, 2]) > np.maximum(b[0], B[:, 0])) & (np.minimum(b[3], B[:, 3]) > np.maximum(b[1], B[:, 1]))
+        o[n] = False
+        c["outro nome"] += bool(o.any())
+        for p in ("simbolo", "rio", "texto_fixo", "energia_l", "grade", "traco"):
+            if not (p == "rio" and i.get("na_agua")):
+                c[p] += bool(ps.soma(fundo[p], *(np.array([v]) for v in b))[0] > TOLERA)
+    return c
+
+
 def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, registrar=print):
     fn = {"rural": ps.fonte("CondensedLight"), "local": ps.fonte("CondensedLight"), "ponto": ps.fonte(), "area": ps.fonte()}
     cidade = ps.fonte("CondensedBold", 10)
     _serras(b, escala)
     _um_nome_por_conjunto(b["constr_ocupacao_solo_l"])
-    tela, fixo = _desenhos(comp, pasta)
+    lim = ob.limites(escala)
+    _rios(b, moldura_geom, escala, lim["seta_da_borda_mm"])
+    for c in comp._obra.camadas_carta:
+        c.reload()
+    tela, fixo, masc = _desenhos(comp, pasta)
     ocupadas = []
-    _rios(b, tela, moldura_geom, escala, ocupadas)
+    corregos, corregos_fora = _corregos(b, tela, masc, fixo, moldura_geom, escala, lim)
     fundo = ps.fundo_de(tela.img, fixo)
     _areas_especiais(b, tela, fundo, moldura_geom, escala, ocupadas)
     # o número da rodovia some se um nome encostar no escudo
@@ -350,13 +669,16 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     from imagem import integral
 
     fundo["texto_fixo"] = integral(fixo)
-    mx = tela.caixa(moldura_geom)
-    # a moldura em UTM é levemente girada: usa o retângulo interno
-    v = [tela.px(p.x(), p.y()) for p in moldura_geom.asPolygon()[0]] if not moldura_geom.isMultipart() else \
-        [tela.px(p.x(), p.y()) for p in moldura_geom.asMultiPolygon()[0][0]]
-    mcx, mcy = (mx[0] + mx[2]) / 2, (mx[1] + mx[3]) / 2
-    caixa = (max(p[0] for p in v if p[0] < mcx - 0.45 * (mx[2] - mx[0])) + 6, max(p[1] for p in v if p[1] < mcy - 0.45 * (mx[3] - mx[1])) + 6,
-             min(p[0] for p in v if p[0] > mcx + 0.45 * (mx[2] - mx[0])) - 6, min(p[1] for p in v if p[1] > mcy + 0.45 * (mx[3] - mx[1])) - 6)
+    for nome, plano in masc.items():
+        fundo[nome] = integral(plano)
+    # o que está fora da moldura (com 0,5 mm de recuo) também vira máscara: em UTM a folha é levemente girada
+    from PIL import Image, ImageDraw
+
+    interno = moldura_geom.buffer(-0.5 * escala, 4)
+    anel = (interno.asMultiPolygon()[0] if interno.isMultipart() else interno.asPolygon())[0]
+    fora_dela = Image.new("L", (fixo.shape[1], fixo.shape[0]), 1)
+    ImageDraw.Draw(fora_dela).polygon([tela.px(p.x(), p.y()) for p in anel], fill=0)
+    fundo["fora"] = integral(np.asarray(fora_dela, np.uint8))
     itens, sem_tipo = [], set(REGRAS["sem_nome"]["tipos"])
     for classe in CLASSES:
         lyr = b[classe]
@@ -400,22 +722,29 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     itens = _agrupar(itens, escala)
     unicos = len(itens)
     itens, improvaveis = _selecionar(itens)
-    postos, fora = _escolher(itens, fundo, caixa, ps.pesos())
+    prontos = _prontos(b, tela, moldura_geom, escala)
+    postos, fora = _escolher(itens + prontos, fundo, ps.pesos(), lim["nome_max_mm"] * PX_MM, lim["tracos_sob_nome_max"])
     mud = {}
     for it in postos:
-        nota, x, y, w, h, q, lado, *_ = it["cand"][it["j"]]
+        nota, x, y, w, h, q, lado = it["cand"][it["j"]]
         k = [f.name() for f in b[it["classe"]].fields()]
-        ux, uy = tela.utm(x, y + h + 5.0)  # o QGIS ancora na descendente da última linha
+        ux, uy = tela.utm(x, y + h + 5.0 * it["fonte"].size / 25)  # o QGIS ancora na descendente da última linha
         alinh = {"D": 1, "E": 3}.get(lado, 2)
         v = {"texto_edicao": q, "label_x": float(ux), "label_y": float(uy), "justificativa_txt": alinh}
         mud.setdefault(it["classe"], {})[it["fid"]] = {k.index(c): val for c, val in v.items() if c in k}
     for classe, m in mud.items():
         b[classe].dataProvider().changeAttributeValues(m)
+    movidas, tiradas = _vegetacao(b, tela, postos, fundo, escala)
     for c in comp._obra.camadas_carta:
         c.reload()
+    toques = _conferir(postos, fundo)
     registrar(f"  ok   nomes: {len(postos)} colocados, {len(fora)} sem lugar, {len(improvaveis)} omitidos pela seleção, "
               f"{total - unicos} repetidos no mesmo conjunto")
-    return {"colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
+    registrar(f"  ok   cursos d'água de margem simples: {corregos} nomes colocados, {len(corregos_fora)} sem trecho livre")
+    registrar(f"  ok   sobreposições: {toques['outro nome']} com outro nome, {toques['simbolo']} com símbolo, {toques['rio']} com rio, "
+              f"{toques['texto_fixo']} com texto fixo, {toques['energia_l']} com linha de energia; {toques['grade']} nomes cruzam a grade; siglas de vegetação: {movidas} movidas, "
+              f"{tiradas} retiradas")
+    return {"sobreposicoes": toques, "colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
                           for i in postos],
-            "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora],
+            "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora] + corregos_fora,
             "omitidos": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in improvaveis]}

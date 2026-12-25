@@ -123,7 +123,8 @@ def _producao(p, linhas, largura):
             continue
         cels, x, alt = [], 0.0, minimo
         if abertas > 0:
-            x, abertas = COLUNAS["left"] * largura, abertas - 1
+            coluna = "lef" if any(c["classe"] == "rig" for c in li["celulas"]) else "left"
+            x, abertas = COLUNAS[coluna] * largura, abertas - 1
         for c in li["celulas"]:
             f = _fonte(corpo * (1.39 if c["titulo"] else 1), c["negrito"])
             w = largura if c["titulo"] else COLUNAS.get(c["classe"], 0.5) * largura

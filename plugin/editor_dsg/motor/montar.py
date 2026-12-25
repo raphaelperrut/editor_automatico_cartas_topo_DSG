@@ -140,7 +140,7 @@ def _cotas_sempre(camadas):
     from qgis.core import Qgis
 
     for c in camadas:
-        if c.name() not in ("elemnat_ponto_cotado_p", "edicao_identificador_trecho_rod_p") or c.labeling() is None:
+        if c.name() not in ("elemnat_ponto_cotado_p", "edicao_identificador_trecho_rod_p", "edicao_texto_generico_l") or c.labeling() is None:
             continue
         novo = c.labeling().clone()
         for p in novo.subProviders():

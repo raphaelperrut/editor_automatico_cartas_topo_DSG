@@ -26,7 +26,7 @@ def fonte(peso="Condensed", pt=6, dpi=300):
 def medir(texto, fnt):
     """Largura e altura do bloco. O QGIS separa as linhas em 27 px no corpo 6."""
     ls = texto.split("\n")
-    return max(fnt.getlength(t) for t in ls), 21 + 27.2 * (len(ls) - 1) * fnt.size / 25
+    return max(fnt.getlength(t) for t in ls), (21 + 27.2 * (len(ls) - 1)) * fnt.size / 25
 
 
 def fundo_de(img, texto=None):
@@ -55,17 +55,19 @@ def soma(ii, x0, y0, x1, y1):
     return ii[y1, x1] - ii[y0, x1] - ii[y1, x0] + ii[y0, x0]
 
 
-def candidatas(caixa, w, h):
-    """caixa: (x0,y0,x1,y1) da feição. Devolve [(x, y, folga, lado, deslocamento)]."""
+def candidatas(caixa, w, h, alcance=48):
+    """caixa: (x0,y0,x1,y1) da feição. Devolve [(x, y, folga, lado, deslocamento)].
+
+    alcance: maior folga aceita entre o nome e a feição, em pixels."""
     x0, y0, x1, y1 = caixa
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     out = []
-    for f in (6, 12, 20, 32, 48):
-        for d in (-1, -0.5, 0, 0.5, 1):
+    for f in [f for f in (6, 9, 12, 16, 20, 26, 32, 40, 48) if f <= alcance]:
+        for d in (-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1):
             dy = d * (h / 2 + 4)
             out.append((x1 + f, cy + dy - h / 2, f, "D", abs(d)))
             out.append((x0 - f - w, cy + dy - h / 2, f, "E", abs(d)))
-        for d in (-1, -0.5, -0.25, 0, 0.25, 0.5, 1):
+        for d in (-1, -0.8, -0.6, -0.4, -0.25, 0, 0.25, 0.4, 0.6, 0.8, 1):
             dx = d * w / 2
             out.append((cx + dx - w / 2, y0 - f - h, f, "A", abs(d)))
             out.append((cx + dx - w / 2, y1 + f, f, "B", abs(d)))

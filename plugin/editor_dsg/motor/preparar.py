@@ -20,6 +20,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
+import pontes
 from completar import completar
 
 ESCALAS6 = {5: 0, 10: 1, 25: 2, 50: 3, 100: 4, 250: 5}
@@ -203,6 +204,7 @@ def executar(gpkg, inom, epsg, escala, registrar=print):
         ("largura de barragens", alg("damWidth", INPUT_DAM=b["infra_barragem_l"], INPUT_FIELDS="largura_simbologia", INPUT_HIGHWAY=via)),
         ("largura de pontes e bueiros", alg("bridgeandmanholewidth", INPUT_FIELD_LAYER_L="largura_simbologia",
                                             INPUT_HIGHWAY=via, INPUT_LAYER_L=b["infra_elemento_viario_l"])),
+        ("pontes encostadas na via", lambda: pontes.ajustar(b, escala)),
         ("rotação de quedas d'água", alg("rapidsandwaterfallrotation", INPUT_DRAINAGE=dren, INPUT_FIELD_LAYER_P="simb_rot",
                                          INPUT_LAYER_P=b["elemnat_elemento_hidrografico_p"], INPUT_MIN_DIST=1)),
         ("rotação de sumidouros", alg("definespillwaysinkrotation", INPUT=b["elemnat_sumidouro_vertedouro_p"], INPUT_DRAINAGES=dren,
