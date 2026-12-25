@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Etapa 1: shapefiles EDGV 3.0 (BDGEx) -> GeoPackage EDGV Topo 1.4, em UTM.
+"""Etapa 1: vetores EDGV 3.0 (shapefiles do BDGEx ou GeoPackage do generalizador) -> GeoPackage EDGV Topo 1.4, em UTM.
 
 Usa os mapeamentos oficiais do repositório dsgoficial/modelagens, na ordem
 shapefile 3.0 -> 3.0 -> Topo 1.4. Não precisa de PostgreSQL.
 """
-import glob
 import importlib.util
 import json
 import os
@@ -12,6 +11,8 @@ import re
 import uuid
 
 from osgeo import ogr, osr
+
+from fontes import camadas as ler_camadas
 
 ogr.UseExceptions()
 
@@ -70,7 +71,7 @@ def ler_ddl(terceiros):
     return tabelas
 
 
-def converter(pasta_shp, saida_gpkg, epsg, terceiros):
+def converter(entrada, saida_gpkg, epsg, terceiros):
     FC = _conversor(terceiros)
     base = os.path.join(terceiros, "modelagens", "conversao_modelagens", "arquivos_mapeamento")
     etapas = [
@@ -98,10 +99,9 @@ def converter(pasta_shp, saida_gpkg, epsg, terceiros):
             lyr.CreateField(ogr.FieldDefn(c, tipos[t]))
         camadas[nome] = (lyr, cols)
     rel = {"lidas": 0, "gravadas": 0, "sem_classe": {}, "por_classe": {}}
-    for shp in sorted(glob.glob(os.path.join(pasta_shp, "*.shp"))):
-        classe = os.path.splitext(os.path.basename(shp))[0]
-        fonte = ogr.Open(shp)
-        lo = fonte.GetLayer(0)
+    for classe, lo, _ in ler_camadas(entrada):
+        if classe.lower() == "aux_moldura_a":  # enquadramento gravado pelo generalizador
+            continue
         campos = [lo.GetLayerDefn().GetFieldDefn(i).GetName() for i in range(lo.GetLayerDefn().GetFieldCount())]
         for f in lo:
             rel["lidas"] += 1

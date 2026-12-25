@@ -4,8 +4,9 @@
 Uso:
   python3 editar_carta.py ENTRADA SAIDA [--dados folha.json] [--inom SC-22-Z-B-III-1-NE] [--nome "Nome da carta"]
                           [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300|400|500]
+                          [--escala 25|50|100]
 
-ENTRADA  pasta com os shapefiles de UMA folha, ou o .zip do BDGEx
+ENTRADA  pasta com os shapefiles de UMA folha, o .zip do BDGEx ou o .gpkg do generalizador
 SAIDA    pasta onde ficam <INOM>.tif, <INOM>.pdf, <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
 
 O GeoPackage traz os nomes e símbolos nos atributos oficiais de edição. Depois de mexer nele no QGIS,
@@ -42,64 +43,101 @@ PADRAO = {
 }
 
 
-def inom_do_ponto(lon, lat):
-    """INOM da folha 1:25.000 que contém o ponto."""
+CORTES = ((("V", "X", "Y", "Z"), 2, 2), (("A", "B", "C", "D"), 2, 2), (("I", "II", "III", "IV", "V", "VI"), 3, 2),
+          (("1", "2", "3", "4"), 2, 2), (("NO", "NE", "SO", "SE"), 2, 2))
+NIVEIS = {25: 5, 50: 4, 100: 3, 250: 2}  # quantos cortes da folha ao milionésimo levam a cada escala
+
+
+def folha_do_ponto(lon, lat, escala=25):
+    """INOM da folha que contém o ponto, na escala dada, e a caixa dela (oeste, sul, leste, norte)."""
     zona = int((lon + 180) // 6) + 1
     hem = "N" if lat >= 0 else "S"
     faixa = int(abs(lat) // 4)
     x = (lon + 180) % 6
     y = lat % 4  # a partir do sul da folha ao milionésimo
+    x0, y0 = lon - x, lat - y
     partes = [hem + "ABCDEFGHIJKLMNOPQRSTUV"[faixa], str(zona)]
     larg, alt = 6.0, 4.0
-    for nomes, cols, lins in ((("V", "X", "Y", "Z"), 2, 2), (("A", "B", "C", "D"), 2, 2),
-                              (("I", "II", "III", "IV", "V", "VI"), 3, 2), (("1", "2", "3", "4"), 2, 2),
-                              (("NO", "NE", "SO", "SE"), 2, 2)):
+    for nomes, cols, lins in CORTES[:NIVEIS[escala]]:
         larg, alt = larg / cols, alt / lins
         c, r = min(int(x // larg), cols - 1), min(int(y // alt), lins - 1)
         partes.append(nomes[(lins - 1 - r) * cols + c])
         x, y = x - c * larg, y - r * alt
-    return "-".join(partes)
+        x0, y0 = x0 + c * larg, y0 + r * alt
+    return "-".join(partes), (x0, y0, x0 + larg, y0 + alt)
 
 
-def achar_pasta(entrada, temp):
-    """Pasta que contém os .shp, descompactando o zip se for o caso."""
+def achar_entrada(entrada, temp):
+    """Pasta que contém os .shp, ou o .gpkg. Descompacta o zip se for o caso."""
+    if not os.path.exists(entrada):
+        raise SystemExit(f"ERRO: a entrada não existe: {entrada}")
+    if entrada.lower().endswith(".gpkg"):
+        return entrada
     if entrada.lower().endswith(".zip"):
         with zipfile.ZipFile(entrada) as z:
             z.extractall(temp)
         entrada = temp
     pastas = sorted({os.path.dirname(p) for p in glob.glob(os.path.join(glob.escape(entrada), "**", "*.[sS][hH][pP]"), recursive=True)})
-    if not pastas:
-        raise SystemExit(f"ERRO: nenhum shapefile em {entrada}")
     if len(pastas) > 1:
         raise SystemExit("ERRO: a entrada tem mais de uma folha; indique uma por vez: " + "; ".join(pastas))
-    return pastas[0]
+    if pastas:
+        return pastas[0]
+    pacotes = sorted(glob.glob(os.path.join(glob.escape(entrada), "*.[gG][pP][kK][gG]")))
+    if len(pacotes) == 1:
+        return pacotes[0]
+    if pacotes:
+        raise SystemExit("ERRO: a pasta tem mais de um GeoPackage; indique o arquivo da folha: " + "; ".join(pacotes))
+    raise SystemExit(f"ERRO: nenhum shapefile ou GeoPackage em {entrada}")
 
 
-def centro(pasta):
-    """Centro das curvas de nível ou, na falta delas, de todas as camadas, em SIRGAS 2000."""
+def enquadrar(fonte, escala=None):
+    """INOM, escala e centro da folha.
+
+    Vale primeiro a camada aux_moldura_a, que o generalizador grava com o INOM. Sem ela, a extensão das curvas de
+    nível (ou, na falta delas, das demais camadas) diz a menor folha em que os vetores cabem.
+    """
     from osgeo import ogr, osr
 
-    arqs = glob.glob(os.path.join(glob.escape(pasta), "*.[sS][hH][pP]"))
-    arqs = [a for a in arqs if "Curva_Nivel" in a] or [a for a in arqs if "Unidade_Federacao" not in a and "Municipio" not in a]
-    xs, ys, geo = [], [], osr.SpatialReference()
+    from fontes import camadas
+
+    geo = osr.SpatialReference()
     geo.ImportFromEPSG(4674)
     geo.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    for a in arqs:
-        ds = ogr.Open(a)
-        lyr = ds.GetLayer() if ds else None
-        if lyr is None or not lyr.GetFeatureCount():
+    curvas, outras = [], []
+    for nome, lyr, _ in camadas(fonte):
+        if not lyr.GetFeatureCount():
+            continue
+        if nome.lower() == "aux_moldura_a":
+            campos = {lyr.GetLayerDefn().GetFieldDefn(i).GetName().lower(): i for i in range(lyr.GetLayerDefn().GetFieldCount())}
+            f = lyr.GetNextFeature()
+            inom = f.GetField(campos["inom"]) if "inom" in campos else None
+            nivel = {v: k for k, v in NIVEIS.items()}.get((inom or "").count("-") - 1)
+            if nivel and (escala is None or escala == nivel):
+                x0, x1, y0, y1 = f.GetGeometryRef().GetEnvelope()
+                return inom, nivel, ((x0 + x1) / 2, (y0 + y1) / 2)
+            continue
+        if "Unidade_Federacao" in nome or "Municipio" in nome:
             continue
         x0, x1, y0, y1 = lyr.GetExtent()
         src = lyr.GetSpatialRef()
-        p = ogr.CreateGeometryFromWkt(f"POINT ({(x0 + x1) / 2} {(y0 + y1) / 2})")
+        cantos = [(x0, y0), (x1, y1)]
         if src is not None and not src.IsGeographic():
+            src = src.Clone()
             src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-            p.Transform(osr.CoordinateTransformation(src, geo))
-        xs.append(p.GetX())
-        ys.append(p.GetY())
-    if not xs:
-        raise SystemExit("ERRO: os shapefiles estão vazios")
-    return sorted(xs)[len(xs) // 2], sorted(ys)[len(ys) // 2]
+            tr = osr.CoordinateTransformation(src, geo)
+            cantos = [tr.TransformPoint(*c)[:2] for c in cantos]
+        (curvas if "Curva_Nivel" in nome else outras).append((*cantos[0], *cantos[1]))
+    caixas = curvas or outras
+    if not caixas:
+        raise SystemExit("ERRO: os vetores da entrada estão vazios")
+    x0, y0, x1, y1 = min(c[0] for c in caixas), min(c[1] for c in caixas), max(c[2] for c in caixas), max(c[3] for c in caixas)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    for e in (escala,) if escala else sorted(NIVEIS):
+        inom, (a, b, c, d) = folha_do_ponto(cx, cy, e)
+        sobra = 0.1 * (c - a)
+        if escala or (x0 > a - sobra and x1 < c + sobra and y0 > b - sobra and y1 < d + sobra):
+            return inom, e, ((a + c) / 2, (b + d) / 2)
+    raise SystemExit("ERRO: os vetores não cabem em uma folha; indique uma folha por vez ou use --escala e --inom")
 
 
 def municipio_do_ponto(lon, lat):
@@ -117,13 +155,23 @@ def municipio_do_ponto(lon, lat):
     return None, None
 
 
+def conferir_saidas(arquivos):
+    """No Windows, um arquivo aberto em outro programa não pode ser regravado: melhor avisar antes de trabalhar."""
+    for arq in arquivos:
+        if os.path.exists(arq):
+            try:
+                open(arq, "r+b").close()
+            except OSError:
+                raise SystemExit(f"ERRO: {arq} está aberto em outro programa. Feche-o (ou remova a carta do projeto) e rode de novo.")
+
+
 def conferir_ambiente():
     falta = []
     for m, dica in (("qgis.core", "rode com o Python do QGIS"), ("numpy", ""), ("scipy", ""), ("PIL", "pacote Pillow")):
         try:
             __import__(m)
         except ImportError as e:
-            falta.append(f"{m} ({dica or e})")
+            falta.append(f"{m} ({'; '.join(filter(None, (dica, str(e))))})")
     if falta:
         raise SystemExit("ERRO: faltam no Python do QGIS: " + ", ".join(falta))
 
@@ -135,6 +183,7 @@ def main():
     p.add_argument("entrada")
     p.add_argument("saida")
     p.add_argument("--dados", help="JSON com nome, fases de produção e informações técnicas (veja exemplos/folha_modelo.json)")
+    p.add_argument("--escala", type=int, choices=(25, 50, 100), help="escala em milhares (padrão: calculada pelos vetores)")
     p.add_argument("--inom")
     p.add_argument("--nome")
     p.add_argument("--municipio")
@@ -158,11 +207,10 @@ def main():
     temp = tempfile.mkdtemp(prefix="editor_dsg_")
     os.makedirs(a.saida, exist_ok=True)
     etapa(2, "lendo a entrada")
-    pasta = achar_pasta(os.path.abspath(a.entrada), os.path.join(temp, "zip"))
-    lon, lat = centro(pasta)
-    calculado = inom_do_ponto(lon, lat)
+    entrada = achar_entrada(os.path.abspath(a.entrada), os.path.join(temp, "zip"))
+    calculado, _, (lon, lat) = enquadrar(entrada, a.escala)
     inom = a.inom or dados.get("inom") or calculado
-    if inom != calculado and inom.count("-") == 6:
+    if inom != calculado:
         print(f"AVISO: os vetores estão na folha {calculado}, mas foi pedida a {inom}", flush=True)
     dados["inom"] = inom
     dados["nome"] = a.nome or dados.get("nome") or inom
@@ -172,6 +220,7 @@ def main():
         uf = uf or uf_achada
     base = os.path.join(os.path.abspath(a.saida), inom)
     gpkg = base + ".gpkg"
+    conferir_saidas([base + ".tif"] * (not a.so_pdf) + [base + ".pdf"] * (not a.so_tif))
 
     import ambiente
 
@@ -186,19 +235,22 @@ def main():
     epsg = int(MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])))
     escala = int(GridFactory().getScale(inom))
     if escala != 25:
-        print(f"AVISO: escala 1:{escala}.000 é experimental; as regras foram aprendidas só em 1:25.000", flush=True)
+        print(f"  escala 1:{escala}.000: a posição dos nomes foi aprendida em cartas 1:25.000; confira com mais atenção", flush=True)
     conv, passos, nomes = {}, [], {}
     if a.redesenhar:
         if not os.path.exists(gpkg):
             raise SystemExit(f"ERRO: não há {gpkg} para redesenhar")
     else:
-        for ext in ("", "-wal", "-shm"):
+        for ext in ("-wal", "-shm", ""):
             if os.path.exists(gpkg + ext):
-                os.remove(gpkg + ext)
+                try:
+                    os.remove(gpkg + ext)
+                except PermissionError:
+                    raise SystemExit(f"ERRO: {gpkg} está aberto. Remova do projeto do QGIS as camadas dele ou escolha outra pasta de saída.")
         etapa(5, f"{inom} ({dados['nome']}): convertendo EDGV 3.0 para EDGV Topo 1.4")
-        conv = converter_edgv.converter(pasta, gpkg, epsg, TERCEIROS)
+        conv = converter_edgv.converter(entrada, gpkg, epsg, TERCEIROS)
         if not conv.get("gravadas"):
-            raise SystemExit("ERRO: nenhuma feição EDGV 3.0 reconhecida; confira se a pasta é a dos vetores da folha")
+            raise SystemExit("ERRO: nenhuma feição EDGV 3.0 reconhecida; confira se a entrada é a dos vetores da folha")
         etapa(10, "aplicando os algoritmos oficiais de edição")
         _, passos = preparar.executar(gpkg, inom, epsg, escala, lambda t: print(t, flush=True))
     etapa(35, "montando a folha")
@@ -264,6 +316,10 @@ def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
 
 
 if __name__ == "__main__":
+    if not sys.flags.utf8_mode:  # os plugins de terceiros abrem arquivos sem dizer a codificação
+        import subprocess
+
+        sys.exit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
     try:
         main()
     except SystemExit:
