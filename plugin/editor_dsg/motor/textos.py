@@ -12,7 +12,30 @@ import re
 REGRAS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "regras_rotulo.json"), encoding="utf-8"))
 _TROCAS = [(re.compile(a, re.I), b) for a, b in REGRAS["trocas"]]
 _SIGLAS = [(re.compile(r"^(?:" + a + r")$", re.I), b) for a, b in REGRAS["siglas"]]
-_MIUDAS = {"de", "da", "do", "das", "dos", "e", "em", "à", "a", "o", "para", "com"}
+_MIUDAS = {"de", "da", "do", "das", "dos", "e", "em", "à", "às", "a", "o", "as", "os", "ao", "aos", "na", "no", "nas", "nos", "para", "com", "por"}
+
+# ficam como vieram: "Deus é Amor", "Boa Vista ou Pedra Redonda"
+_NEUTRAS = {"é", "ou", "que", "não", "á", "sem", "sob", "sobre", "pelo", "pela", "entre"}
+
+
+def caixa(palavras):
+    """Nome próprio com inicial maiúscula ("Chac orla Dourada" sai "Chac Orla Dourada") e palavra de ligação minúscula."""
+    saida = []
+    for i, p in enumerate(palavras):
+        if i and p.lower() in _MIUDAS and len(p) < 5:
+            # letra isolada em maiúscula é parte do nome ("Quadra A"), não ligação
+            p = p if len(p) == 1 and p.isupper() else p.lower()
+        elif p[:1].islower() and p not in _NEUTRAS:
+            p = p[0].upper() + p[1:]
+        elif p[:1] in "(\"'" and p[1:2].islower() and p[1:].strip(")\"'").lower() not in _MIUDAS:
+            p = p[0] + p[1].upper() + p[2:]
+        saida.append(p)
+    return saida
+
+
+def nome_proprio(texto):
+    """A mesma correção para os nomes que não passam por texto_da_carta (rio, ponte, praia)."""
+    return " ".join(caixa(re.sub(r"[ \t]+", " ", str(texto)).strip().split(" ")))
 
 
 def texto_da_carta(nome, tipo=None, classe="", municipio=None, uf=None):
@@ -46,8 +69,7 @@ def texto_da_carta(nome, tipo=None, classe="", municipio=None, uf=None):
         if len(c.split()) >= 3 or c.startswith("Hosp "):
             t = c
     ps = t.split(" ")
-    ps = [p.lower() if i and p.lower() in _MIUDAS and p[0].isupper() and len(p) < 4 else p for i, p in enumerate(ps)]
-    return " ".join(ps).strip(" .-–")
+    return " ".join(caixa(ps)).strip(" .-–")
 
 
 def quebrar(t, linhas):

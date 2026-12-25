@@ -26,6 +26,7 @@ ALGS_DSGTOOLS = (
 )
 
 _app = None
+pasta_fontes, familias = "", {}  # arquivo da fonte -> famílias com que o sistema a registrou
 _uri_original = QgsDataProvider.uri
 
 
@@ -49,12 +50,14 @@ def _uri(self):
 def _carregar_fontes(terceiros):
     from qgis.PyQt.QtGui import QFontDatabase
 
-    pasta = os.path.join(terceiros, "fontes")
+    global pasta_fontes
+    pasta = pasta_fontes = os.path.join(terceiros, "fontes")
     if os.path.isdir(pasta):
         for raiz, _, arqs in os.walk(pasta):
             for a in arqs:
                 if a.lower().endswith((".ttf", ".otf")):
-                    QFontDatabase.addApplicationFont(os.path.join(raiz, a))
+                    n = QFontDatabase.addApplicationFont(os.path.join(raiz, a))
+                    familias[a] = list(QFontDatabase.applicationFontFamilies(n)) if n >= 0 else []
 
 
 def _dsgtools_minimo(terceiros):
