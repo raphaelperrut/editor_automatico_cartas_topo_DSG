@@ -265,7 +265,7 @@ def _tramas(camadas, arquivo, ligada):
     veg.setRenderer(novo)
 
 
-def desenhar(comp, base, dpi=300, halo_mm=0.2):
+def desenhar(comp, base, dpi=400, halo_mm=0.2):
     """Desenha a folha com os textos recortando as linhas de baixo, como manda o masks.json.
 
     As máscaras nativas não servem aqui: o plugin as liga por posição, o que o QGIS deixou de
@@ -295,10 +295,15 @@ def desenhar(comp, base, dpi=300, halo_mm=0.2):
     for k, c in linhas.items():
         c.setRenderer(originais[k])
     _tramas(camadas, mascaras, True)
-    texto = (np.abs(com.astype(np.int16) - fundo).max(2) > 12).astype(np.uint8)
     r = max(1, round(halo_mm * dpi / 25.4))
-    halo = dilatar(texto, r)
-    sem[halo] = com[halo]
+    # em faixas, para a folha a 500 dpi (200 milhões de pixels) caber em memória comum
+    for ini in range(0, sem.shape[0], 1024):
+        a, z = max(0, ini - r), min(sem.shape[0], ini + 1024 + r)
+        c, f = com[a:z], fundo[a:z]
+        halo = dilatar((np.maximum(c, f) - np.minimum(c, f)).max(2) > 12, r)
+        fim = min(ini + 1024, sem.shape[0])
+        halo = halo[ini - a:fim - a]
+        sem[ini:fim][halo] = com[ini:fim][halo]
     com = sem
     # georreferência do arquivo original é mantida: regrava só os pixels
     ds = gdal.Open(base + ".tif", gdal.GA_Update)
@@ -312,7 +317,7 @@ def desenhar(comp, base, dpi=300, halo_mm=0.2):
     return base + ".tif"
 
 
-def exportar(comp, base, dpi=300, pdf=True, tif=True):
+def exportar(comp, base, dpi=400, pdf=True, tif=True):
     """GeoTIFF em SIRGAS 2000 e PDF georreferenciado, os dois a partir do mesmo desenho."""
     saidas, epsg = {}, comp._dados["epsg"]
     utm = desenhar(comp, base + "_utm", dpi)
@@ -320,7 +325,8 @@ def exportar(comp, base, dpi=300, pdf=True, tif=True):
         # mesmo tratamento do plugin: reprojeta para SIRGAS 2000 e comprime em JPEG
         gdal.Warp(base + "_geo.tif", utm, srcSRS=f"EPSG:{epsg}", dstSRS="EPSG:4674", multithread=True)
         gdal.Translate(base + ".tif", base + "_geo.tif", bandList=[1, 2, 3], creationOptions=[
-            "COMPRESS=JPEG", "JPEG_QUALITY=90", "TILED=YES", "PHOTOMETRIC=YCBCR"])
+            "COMPRESS=JPEG", "JPEG_QUALITY=90", "TILED=YES", "PHOTOMETRIC=YCBCR"],
+            metadataOptions=[f"TIFFTAG_XRESOLUTION={dpi}", f"TIFFTAG_YRESOLUTION={dpi}", "TIFFTAG_RESOLUTIONUNIT=2"])
         os.remove(base + "_geo.tif")
         saidas["tif"] = base + ".tif"
     if pdf:

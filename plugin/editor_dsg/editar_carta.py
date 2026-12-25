@@ -3,7 +3,7 @@
 
 Uso:
   python3 editar_carta.py ENTRADA SAIDA [--dados folha.json] [--inom SC-22-Z-B-III-1-NE] [--nome "Nome da carta"]
-                          [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300]
+                          [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300|400|500]
 
 ENTRADA  pasta com os shapefiles de UMA folha, ou o .zip do BDGEx
 SAIDA    pasta onde ficam <INOM>.tif, <INOM>.pdf, <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
@@ -32,11 +32,12 @@ UFS = dict(AC="Acre", AL="Alagoas", AM="Amazonas", AP="Amapá", BA="Bahia", CE="
            PE="Pernambuco", PI="Piauí", PR="Paraná", RJ="Rio de Janeiro", RN="Rio Grande do Norte", RO="Rondônia", RR="Roraima",
            RS="Rio Grande do Sul", SC="Santa Catarina", SE="Sergipe", SP="São Paulo", TO="Tocantins")
 
+# sem o JSON da folha, a margem diz que o dado não foi informado, em vez de declarar uma precisão que ninguém mediu
 PADRAO = {
     "edicao_produto": "1-DSG", "licenca_produto": "CC-BY-SA 4.0",
-    "fases": [{"nome": "Edição", "executantes": [{"nome": "Diretoria de Serviço Geográfico", "ano": time.strftime("%m/%Y")}]}],
-    "info_tecnica": {"data_criacao": time.strftime("%m/%Y"), "datum_vertical": "Imbituba - Santa Catarina",
-                     "pec_planimetrico": "A", "pec_altimetrico": "A", "origem_dados_altimetricos": "Não informado",
+    "fases": [{"nome": "Edição", "executantes": [{"nome": "Não informado", "ano": time.strftime("%m/%Y")}]}],
+    "info_tecnica": {"data_criacao": time.strftime("%m/%Y"), "datum_vertical": "Não informado",
+                     "pec_planimetrico": "Não informado", "pec_altimetrico": "Não informado", "origem_dados_altimetricos": "Não informado",
                      "dados_terceiros": []},
 }
 
@@ -138,7 +139,7 @@ def main():
     p.add_argument("--nome")
     p.add_argument("--municipio")
     p.add_argument("--uf")
-    p.add_argument("--dpi", type=int, default=300)
+    p.add_argument("--dpi", type=int, choices=(300, 400, 500), default=400, help="resolução de saída (padrão: 400)")
     p.add_argument("--so-pdf", action="store_true")
     p.add_argument("--so-tif", action="store_true")
     p.add_argument("--redesenhar", action="store_true", help="usa o GeoPackage já editado que está na pasta de saída")
@@ -213,7 +214,7 @@ def main():
     if nomes:
         with open(base + "_nomes.json", "w", encoding="utf-8") as arq:
             json.dump(nomes, arq, ensure_ascii=False, indent=1, default=float)
-    relatorio(base, dados, conv, passos, nomes, saidas, time.time() - inicio)
+    relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio)
     falhas = [s["passo"] for s in passos if not s["ok"]]
     etapa(100, f"pronto em {time.time() - inicio:.0f} s" + (f"; passos com falha: {', '.join(falhas)}" if falhas else ""))
     for v in saidas.values():
@@ -240,8 +241,8 @@ def fechar(gpkg):
     con.close()
 
 
-def relatorio(base, dados, conv, passos, nomes, saidas, s):
-    L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s. Rascunho automático: revisar antes de publicar.", "",
+def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
+    L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s, a {dpi} dpi. Rascunho automático: revisar antes de publicar.", "",
          "## Arquivos", ""] + [f"- {os.path.basename(v)}" for v in saidas.values()] + [f"- {os.path.basename(base)}.gpkg (edição em vetor)", ""]
     if conv:
         L += ["## Conversão", "", f"- Feições gravadas: {conv.get('gravadas')}"]

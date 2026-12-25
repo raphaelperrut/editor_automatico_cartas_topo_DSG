@@ -1,10 +1,5 @@
 # Editor automático de cartas topográficas (EDGV 3.0)
 
-<!-- RASCUNHO -->
-> **Rascunho.** Este texto descreve a versão 0.2.0; o código neste ramo ainda é o da 0.1.1, que exporta a 300 dpi por padrão.
-
-Transforma os vetores de uma folha 1:25.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
-
 > **Protótipo, versão 0.2.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
@@ -20,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 - QGIS 3.28 a 3.x, com Qt 5. **O QGIS 4 não é suportado.** Testado só no 3.34 em Linux; ainda não foi testado em Windows.
 - Vetores de uma folha 1:25.000 na EDGV 3.0: a pasta com os shapefiles ou o `.zip` do BDGEx.
-- Cerca de 4 GB (medido a 300 dpi) de memória livre por folha.
+- Cerca de 5 GB de memória livre por folha.
 
 O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm no pacote.
 
@@ -28,14 +23,14 @@ O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm 
 
 ### Instalar
 
-1. Obtenha o `editor_dsg.zip`: baixe este repositório em **Code > Download ZIP**, descompacte e rode `python empacotar.py` na pasta. O arquivo sai em `dist/`. No Windows, use o OSGeo4W Shell, instalado com o QGIS.
-2. No QGIS, abra **Complementos > Gerenciar e instalar complementos > Instalar a partir do ZIP** e escolha o `editor_dsg.zip`. O zip do próprio repositório não serve para instalar.
+1. Baixe `editor_dsg.zip` na [versão mais recente](https://github.com/raphaelperrut/editor_automatico_cartas_topo_DSG/releases/latest), ou [gere o arquivo a partir do código](#gerar-os-pacotes-a-partir-do-código). Não use o "Source code" nem o **Code > Download ZIP**, que não servem para instalar.
+2. No QGIS, abra **Complementos > Gerenciar e instalar complementos > Instalar a partir do ZIP** e escolha esse arquivo.
 
 ### Usar
 
 1. Abra **Vetor > Editor de Cartas DSG > Editar carta...**. A ferramenta também está na Caixa de Ferramentas de Processamento, onde é possível rodar várias folhas em lote.
 2. Informe a pasta ou o `.zip` da folha, o JSON com os dados da carta e a pasta de saída.
-3. Escolha a resolução: **400 dpi** (padrão), 300 ou 500.
+3. Em **Resolução de saída**, escolha 400 dpi (padrão), 300 ou 500.
 4. Leia o relatório na pasta de saída e revise a carta.
 
 O enquadramento (INOM) é calculado pela posição dos vetores.
@@ -44,17 +39,19 @@ O enquadramento (INOM) é calculado pela posição dos vetores.
 
 Nome da carta, fases de produção e informações técnicas vão num arquivo JSON. Copie [`folha_modelo.json`](plugin/editor_dsg/exemplos/folha_modelo.json) e preencha. Dois campos opcionais, `municipio` e `uf`, dizem qual lugar pode sair do nome (com `"municipio": "Palmas"`, "Colégio Estadual X de Palmas" vira "EE X"); sem eles, o município é achado pela posição da folha.
 
-Sem o JSON, a margem sai com valores genéricos, inclusive PEC-PCD "A". Informe sempre os dados reais da folha.
+Sem o JSON, a margem sai com "Não informado" no PEC, no datum vertical e no executante.
 
 ## Resolução
 
-| Opção | Uso |
-|---|---|
-| 300 dpi | Arquivo menor e geração mais rápida, para conferência |
-| **400 dpi** | Padrão |
-| 500 dpi | Mais detalhe, com arquivo maior e mais memória |
+| dpi | Pixels | GeoTIFF | PDF | Tempo |
+|---|---|---|---|---|
+| 300 | 10018 x 7049 | 14 MB | 15 MB | 65 s |
+| **400 (padrão)** | 13358 x 9399 | 22 MB | 24 MB | 79 s |
+| 500 | 16697 x 11748 | 30 MB | 33 MB | 96 s |
 
-A resolução vale para o GeoTIFF e para o PDF.
+Medido na folha MI 1644-1-SO, com pico de 4,3 GB de memória nas três. Em folhas densas, a 400 dpi, os arquivos chegam a 32 MB (GeoTIFF) e 35 MB (PDF).
+
+A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas três resoluções; muda só a finura do desenho.
 
 ## O que sai
 
@@ -78,7 +75,7 @@ Correção que se repete em várias folhas deve virar regra em [`regras_rotulo.j
 
 ## Agente de IA
 
-O agente prepara os dados da folha, roda o motor, confere a carta e o relatório, corrige e lista o que ainda pede olho humano. Ele usa o `agente_editor-cartas-dsg.zip`, gerado pelo mesmo `empacotar.py`, com as instruções e o motor juntos.
+O agente prepara os dados da folha, roda o motor, confere a carta e o relatório, corrige e lista o que ainda pede olho humano. Baixe `agente_editor-cartas-dsg.zip` na [versão mais recente](https://github.com/raphaelperrut/editor_automatico_cartas_topo_DSG/releases/latest); ele reúne as instruções e o motor. Depois:
 
 - **Claude:** envie o zip em Configurações, na parte de habilidades (skills).
 - **Codex ou outro agente:** descompacte o zip e peça para seguir o `SKILL.md`.
@@ -103,7 +100,7 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --dados minha_folha.
 
 | Opção | Função | Padrão |
 |---|---|---|
-| `--dados` | JSON com os dados da folha | valores genéricos |
+| `--dados` | JSON com os dados da folha | "Não informado" |
 | `--dpi` | Resolução: `300`, `400` ou `500` | `400` |
 | `--nome` | Nome da carta | o do JSON, ou o INOM |
 | `--inom` | Enquadramento | calculado pelos vetores |
@@ -121,7 +118,7 @@ As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já 
 | MI 1644-3-NE | 95,6% | 175 | 142 (81%) | 99 (70%) |
 | MI 1644-3-SO | 99,3% | 11 | 9 (82%) | 9 (100%) |
 
-A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
+As medidas foram feitas a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
 
 ## Limites
 
@@ -130,6 +127,10 @@ A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano
 - Quando não há lugar livre, o número de um ponto cotado ou de uma rodovia aparece encostado em outro símbolo e pede ajuste.
 - Desenha o que está no vetor: erro na origem aparece na carta.
 - As abreviações variaram entre as folhas de treino ("EM" e "EMEF" para escola municipal). Vale fixar um padrão nas regras.
+
+## Gerar os pacotes a partir do código
+
+Rode `python empacotar.py` na raiz do repositório. No Windows, use o OSGeo4W Shell, instalado com o QGIS. Os dois zips saem em `dist/`.
 
 ## Organização
 

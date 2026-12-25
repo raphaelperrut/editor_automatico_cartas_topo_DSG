@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 
-from qgis.core import (QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingOutputFile, QgsProcessingParameterBoolean,
+from qgis.core import (QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingOutputFile, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
                        QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterString,
                        QgsProject, QgsRasterLayer)
 
@@ -25,9 +25,12 @@ def python_do_qgis():
     raise QgsProcessingException("Não encontrei o Python do QGIS.")
 
 
+RESOLUCOES = (300, 400, 500)
+
+
 class EditarCarta(QgsProcessingAlgorithm):
-    ENTRADA, ZIP, NOME, DADOS, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
-        "ENTRADA", "ZIP", "NOME", "DADOS", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
+    ENTRADA, ZIP, NOME, DADOS, DPI, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
+        "ENTRADA", "ZIP", "NOME", "DADOS", "DPI", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
 
     def name(self):
         return "editar"
@@ -47,7 +50,7 @@ class EditarCarta(QgsProcessingAlgorithm):
                 "Há um modelo em exemplos/folha_modelo.json, na pasta do plugin.\n\n"
                 "Ajuste à mão: a pasta de saída recebe um GeoPackage com os nomes já posicionados nos atributos oficiais "
                 "de edição. Mova o que quiser no QGIS e rode de novo com a opção de redesenhar.\n\n"
-                "Leva cerca de 1 a 2 minutos por folha e usa até 4 GB de memória. O resultado é um rascunho: revise antes de publicar.")
+                "Leva cerca de 1 a 2 minutos por folha e usa até 5 GB de memória. O resultado é um rascunho: revise antes de publicar.")
 
     def initAlgorithm(self, config=None):
         pasta = getattr(QgsProcessingParameterFile, "Behavior", QgsProcessingParameterFile).Folder
@@ -55,6 +58,8 @@ class EditarCarta(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterFile(self.ZIP, "Ou o .zip do BDGEx", extension="zip", optional=True))
         self.addParameter(QgsProcessingParameterString(self.NOME, "Nome da carta (vazio = o do JSON ou o INOM)", optional=True))
         self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha (JSON)", extension="json", optional=True))
+        self.addParameter(QgsProcessingParameterEnum(self.DPI, "Resolução de saída", [f"{d} dpi" for d in RESOLUCOES],
+                                                     defaultValue=RESOLUCOES.index(400)))
         self.addParameter(QgsProcessingParameterBoolean(self.TIF, "Gerar GeoTIFF", defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.PDF, "Gerar PDF", defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.REDESENHAR, "Só redesenhar o GeoPackage já editado da pasta de saída",
@@ -80,6 +85,7 @@ class EditarCarta(QgsProcessingAlgorithm):
         for opcao, valor in (("--nome", txt(self.NOME)), ("--dados", txt(self.DADOS))):
             if valor:
                 cmd += [opcao, valor]
+        cmd += ["--dpi", str(RESOLUCOES[self.parameterAsEnum(parameters, self.DPI, context)])]
         cmd += [] if sim(self.PDF) else ["--so-tif"]
         cmd += [] if sim(self.TIF) else ["--so-pdf"]
         cmd += ["--redesenhar"] if sim(self.REDESENHAR) else []

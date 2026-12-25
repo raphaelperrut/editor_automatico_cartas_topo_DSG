@@ -17,7 +17,7 @@ você prepara os dados da folha, confere e corrige. **Nunca altere os dados de e
    - Windows: `rodar.bat ENTRADA SAIDA --dados folha.json` (acha o QGIS sozinho).
    - Linux: `python3 editor_dsg/editar_carta.py ENTRADA SAIDA --dados folha.json`.
    - Resolução: 400 dpi por padrão; `--dpi 300` ou `--dpi 500` se a pessoa pedir.
-   - Uma folha por vez, salvo se houver memória de sobra.
+   - Leva de 1 a 2 minutos e pede uns 5 GB de memória livre por folha. Uma por vez, salvo se houver memória de sobra.
    - Sem QGIS 3 na máquina, não tente outro caminho: peça para instalar. O QGIS 4 não é suportado.
 4. Leia `<INOM>_relatorio.md`. Trate passos com FALHA, classes sem correspondência, nomes sem lugar e nomes omitidos.
 5. Olhe a carta: recorte o TIFF em quadros de cerca de 1500 pixels e confira cores fora do padrão (vermelho vivo indica
