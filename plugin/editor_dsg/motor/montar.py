@@ -11,6 +11,7 @@ from qgis.core import (
     QgsProject,
     QgsVectorLayer,
 )
+from qgis.PyQt.QtCore import QT_VERSION
 
 EQUIDISTANCIA = {25: 10, 50: 20, 100: 40, 250: 100}
 
@@ -151,6 +152,25 @@ def _cotas_sempre(camadas):
         c.setLabeling(novo)
 
 
+def _sem_mascaras(camadas):
+    """Desliga as máscaras nativas dos rótulos, que deixam o QGIS 4 vários minutos em cada desenho.
+    O recorte das linhas atrás dos textos é feito em `desenhar`."""
+    for c in camadas:
+        if c.labeling() is None:
+            continue
+        novo = c.labeling().clone()
+        for p in novo.subProviders():
+            s = novo.settings(p)
+            formato = s.format()
+            mascara = formato.mask()
+            mascara.setMaskedSymbolLayers([])
+            mascara.setEnabled(False)
+            formato.setMask(mascara)
+            s.setFormat(formato)
+            novo.setSettings(s, p)
+        c.setLabeling(novo)
+
+
 def _cortes(camadas):
     """O estilo oficial 1.4 não tem regra para corte (sai em vermelho) e desenha o aterro por cima da via.
     Aqui os dois são refeitos com as medidas lidas nas cartas de treino: traços para fora, dos dois lados."""
@@ -221,10 +241,15 @@ def montar(gpkg, dados, terceiros, pasta_trabalho, ajustar=None):
     comp = CompositionSingleton(padrao).getComposition(dados).clone()
     obra = Construtor(componentFactory=ComponentFactory(), versionFolder=dados["versionFolder"])
     obra.setParams(dados, padrao, None, comp, feat, lyr)
-    _achar_quadros(comp, os.path.join(str(obra.productPath), "topoMap.qpt"))
+    quadros = _achar_quadros(comp, os.path.join(str(obra.productPath), "topoMap.qpt"))
     obra.run(False)
     _cortes(obra.camadas_carta)
     _cotas_sempre(obra.camadas_carta)
+    _sem_mascaras(obra.camadas_carta)
+    if QT_VERSION >= 0x060000:
+        import quadros as qd
+
+        comp._figuras = qd.trocar(comp, quadros, pasta_trabalho)
     comp._obra = obra  # mantém vivos os objetos referenciados pelo layout
     comp._dados = dados
     return comp

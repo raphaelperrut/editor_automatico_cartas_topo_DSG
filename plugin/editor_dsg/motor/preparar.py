@@ -13,6 +13,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsFeature,
+    QgsFeatureRequest,
     QgsGeometry,
     QgsProject,
     QgsVectorLayer,
@@ -22,6 +23,7 @@ from qgis.core import (
 from completar import completar
 
 ESCALAS6 = {5: 0, 10: 1, 25: 2, 50: 3, 100: 4, 250: 5}
+RODOVIA, ARRUAMENTO = 2, 5
 ESCALAS4 = {25: 0, 50: 1, 100: 2, 250: 3}
 
 
@@ -109,6 +111,47 @@ def _ponto_cotado(b):
     lyr.dataProvider().changeAttributeValues({f.id(): {i: 2} for f in lyr.getFeatures()})
 
 
+def _mudanca_em_rua(b):
+    """Na carta generalizada, a rua transversal que saiu deixa emendas de duas ruas, e cada uma vira um traço
+    de ponto de mudança. Entre dois arruamentos o desenho é o mesmo dos dois lados: o traço não diz nada."""
+    vias, pontos = b["infra_via_deslocamento_l"], b["edicao_ponto_mudanca_p"]
+    fora = []
+    for f in pontos.getFeatures():
+        area = f.geometry().boundingBox().buffered(1)
+        tipos = {v["tipo"] for v in vias.getFeatures(QgsFeatureRequest().setFilterRect(area))
+                 if v.geometry().distance(f.geometry()) < 1}
+        if tipos and tipos <= {ARRUAMENTO}:
+            fora.append(f.id())
+    pontos.dataProvider().deleteFeatures(fora)
+    pontos.reload()
+
+
+def _escudos(b, escala):
+    """Um número de rodovia por trecho: em escala menor, os de pistas paralelas caem um sobre o outro."""
+    lyr, vias = b["edicao_identificador_trecho_rod_p"], b["infra_via_deslocamento_l"]
+    mm, postos, fora, mud = escala, [], [], {}
+    linhas = [f.geometry() for f in vias.getFeatures() if f["tipo"] == RODOVIA]
+    for f in lyr.getFeatures():
+        g, sigla = f.geometry(), f["sigla"]
+        if any(s == sigla and g.distance(p) < 15 * mm for s, p in postos):
+            fora.append(f.id())
+            continue
+        if any(g.distance(p) < 7 * mm for _, p in postos) and linhas:
+            via = min(linhas, key=g.distance)
+            base = via.lineLocatePoint(g)
+            livres = [q for q in (via.interpolate(base + d * mm) for d in (8, -8, 12, -12, 16, -16) if 0 < base + d * mm < via.length())
+                      if all(q.distance(p) >= 7 * mm for _, p in postos)]
+            if livres:
+                g = livres[0]
+                novo = QgsGeometry(g)
+                novo.convertToMultiType()
+                mud[f.id()] = novo
+        postos.append((sigla, g))
+    lyr.dataProvider().changeGeometryValues(mud)
+    lyr.dataProvider().deleteFeatures(fora)
+    lyr.reload()
+
+
 def _limite_especial(b, moldura_geom):
     """Contorno das áreas especiais, sem o trecho que coincide com a moldura."""
     borda = moldura_geom.convertToType(QgsWkbTypes.LineGeometry, True).buffer(2, 4)
@@ -188,6 +231,8 @@ def executar(gpkg, inom, epsg, escala, registrar=print):
                                                                      "elemnat_trecho_drenagem_l", "elemnat_ponto_cotado_p")],
                                           GEOGRAPHIC_BOUNDARY=m, SCALE=e6)),
     ]
+    if escala > 25:
+        passos += [("pontos de mudança entre ruas", lambda: _mudanca_em_rua(b)), ("números de rodovia repetidos", lambda: _escudos(b, escala))]
     rel = []
     for nome, f in passos:
         t = time.time()

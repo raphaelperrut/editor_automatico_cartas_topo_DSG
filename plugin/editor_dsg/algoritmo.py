@@ -6,9 +6,9 @@ import subprocess
 import sys
 import threading
 
-from qgis.core import (QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingOutputFile, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
+from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingOutputFile, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
                        QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterString,
-                       QgsProject, QgsRasterLayer)
+                       QgsProject, QgsProjUtils, QgsRasterLayer)
 
 
 def python_do_qgis():
@@ -25,12 +25,39 @@ def python_do_qgis():
     raise QgsProcessingException("Não encontrei o Python do QGIS.")
 
 
+def ambiente_do_qgis():
+    """Variáveis com que o Python de fora acha o mesmo QGIS que está aberto.
+
+    No Windows, só o programa QGIS sabe onde está o módulo `qgis`: o python.exe que o acompanha não acha sozinho.
+    Dado o caminho do módulo, `qgis/__init__.py` cuida das DLLs e do resto. Os plugins do usuário ficam de fora,
+    para não trocar as versões que o editor traz.
+    """
+    import qgis
+
+    amb = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    do_usuario = os.path.normcase(os.path.abspath(QgsApplication.qgisSettingsDirPath() or os.path.expanduser("~/.qgis")))
+    pastas = [os.path.dirname(os.path.dirname(os.path.abspath(qgis.__file__)))]
+    for p in sys.path:
+        if p and os.path.isdir(p) and p not in pastas and not os.path.normcase(os.path.abspath(p)).startswith(do_usuario) \
+                and os.path.basename(os.path.normpath(p)) != "plugins":
+            pastas.append(os.path.abspath(p))
+    amb["PYTHONPATH"] = os.pathsep.join(pastas)
+    # outros programas, como o PostGIS, deixam no Windows um PROJ_LIB de outra versão
+    proj = next((p for p in QgsProjUtils.searchPaths() if os.path.exists(os.path.join(p, "proj.db"))), None)
+    if proj:
+        amb["PROJ_DATA"] = amb["PROJ_LIB"] = proj
+    if os.name != "nt":
+        amb["QGIS_PREFIX_PATH"] = QgsApplication.prefixPath()
+    return amb
+
+
 RESOLUCOES = (300, 400, 500)
+ESCALAS = (None, 25, 50, 100)
 
 
 class EditarCarta(QgsProcessingAlgorithm):
-    ENTRADA, ZIP, NOME, DADOS, DPI, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
-        "ENTRADA", "ZIP", "NOME", "DADOS", "DPI", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
+    ENTRADA, ZIP, NOME, DADOS, ESCALA, DPI, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
+        "ENTRADA", "ZIP", "NOME", "DADOS", "ESCALA", "DPI", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
 
     def name(self):
         return "editar"
@@ -42,10 +69,11 @@ class EditarCarta(QgsProcessingAlgorithm):
         return EditarCarta()
 
     def shortHelpString(self):
-        return ("Recebe os vetores EDGV 3.0 de uma folha 1:25.000 e entrega a carta pronta em GeoTIFF e PDF, "
+        return ("Recebe os vetores EDGV 3.0 de uma folha (1:25.000, 1:50.000 ou 1:100.000) e entrega a carta pronta em GeoTIFF e PDF, "
                 "com simbologia, nomes, moldura e legenda da ET-RDG.\n\n"
-                "Entrada: a pasta com os shapefiles da folha ou o .zip do BDGEx. Os dados de entrada nunca são alterados. "
-                "O enquadramento (INOM) é calculado pela posição dos vetores.\n\n"
+                "Entrada: a pasta com os shapefiles da folha, o .zip do BDGEx ou a saída do Generalizador de Cartas DSG "
+                "(pasta ou GeoPackage). Os dados de entrada nunca são alterados. "
+                "A escala e o enquadramento (INOM) são calculados pelos vetores.\n\n"
                 "Dados da folha: arquivo JSON com nome, fases de produção e informações técnicas. "
                 "Há um modelo em exemplos/folha_modelo.json, na pasta do plugin.\n\n"
                 "Ajuste à mão: a pasta de saída recebe um GeoPackage com os nomes já posicionados nos atributos oficiais "
@@ -54,10 +82,14 @@ class EditarCarta(QgsProcessingAlgorithm):
 
     def initAlgorithm(self, config=None):
         pasta = getattr(QgsProcessingParameterFile, "Behavior", QgsProcessingParameterFile).Folder
-        self.addParameter(QgsProcessingParameterFile(self.ENTRADA, "Pasta com os shapefiles da folha", behavior=pasta, optional=True))
-        self.addParameter(QgsProcessingParameterFile(self.ZIP, "Ou o .zip do BDGEx", extension="zip", optional=True))
+        self.addParameter(QgsProcessingParameterFile(self.ENTRADA, "Pasta com os vetores da folha (shapefiles ou um GeoPackage)",
+                                                     behavior=pasta, optional=True))
+        self.addParameter(QgsProcessingParameterFile(self.ZIP, "Ou um arquivo: .zip do BDGEx ou .gpkg do generalizador", optional=True,
+                                                     fileFilter="Vetores da folha (*.zip *.gpkg)"))
         self.addParameter(QgsProcessingParameterString(self.NOME, "Nome da carta (vazio = o do JSON ou o INOM)", optional=True))
         self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha (JSON)", extension="json", optional=True))
+        self.addParameter(QgsProcessingParameterEnum(self.ESCALA, "Escala da carta", [
+            "Automática (pelos vetores)" if e is None else f"1:{e}.000" for e in ESCALAS], defaultValue=0))
         self.addParameter(QgsProcessingParameterEnum(self.DPI, "Resolução de saída", [f"{d} dpi" for d in RESOLUCOES],
                                                      defaultValue=RESOLUCOES.index(400)))
         self.addParameter(QgsProcessingParameterBoolean(self.TIF, "Gerar GeoTIFF", defaultValue=True))
@@ -77,22 +109,23 @@ class EditarCarta(QgsProcessingAlgorithm):
 
         entrada = txt(self.ENTRADA) or txt(self.ZIP)
         if not entrada:
-            raise QgsProcessingException("Informe a pasta dos shapefiles ou o .zip da folha.")
+            raise QgsProcessingException("Informe a pasta dos vetores, o .zip ou o .gpkg da folha.")
         if not sim(self.TIF) and not sim(self.PDF):
             raise QgsProcessingException("Escolha ao menos um formato: GeoTIFF ou PDF.")
         saida = txt(self.SAIDA)
-        cmd = [python_do_qgis(), "-u", "-W", "ignore", os.path.join(os.path.dirname(__file__), "editar_carta.py"), entrada, saida]
+        cmd = [python_do_qgis(), "-u", "-X", "utf8", "-W", "ignore", os.path.join(os.path.dirname(__file__), "editar_carta.py"), entrada, saida]
         for opcao, valor in (("--nome", txt(self.NOME)), ("--dados", txt(self.DADOS))):
             if valor:
                 cmd += [opcao, valor]
+        escala = ESCALAS[self.parameterAsEnum(parameters, self.ESCALA, context)]
+        cmd += ["--escala", str(escala)] if escala else []
         cmd += ["--dpi", str(RESOLUCOES[self.parameterAsEnum(parameters, self.DPI, context)])]
         cmd += [] if sim(self.PDF) else ["--so-tif"]
         cmd += [] if sim(self.TIF) else ["--so-pdf"]
         cmd += ["--redesenhar"] if sim(self.REDESENHAR) else []
-        amb = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         extra = {"creationflags": 0x08000000} if os.name == "nt" else {}  # sem janela preta no Windows
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                text=True, encoding="utf-8", errors="replace", env=amb, **extra)
+                                text=True, encoding="utf-8", errors="replace", env=ambiente_do_qgis(), **extra)
         linhas = queue.Queue()
         threading.Thread(target=lambda: [linhas.put(x) for x in proc.stdout] + [linhas.put(None)], daemon=True).start()
         arquivos, ultimas = [], []

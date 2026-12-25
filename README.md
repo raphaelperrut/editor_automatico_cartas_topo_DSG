@@ -1,6 +1,8 @@
 # Editor automático de cartas topográficas (EDGV 3.0)
 
-> **Protótipo, versão 0.2.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
+
+> **Protótipo, versão 0.3.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -13,8 +15,8 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 3.28 a 3.x, com Qt 5. **O QGIS 4 não é suportado.** Testado só no 3.34 em Linux; ainda não foi testado em Windows.
-- Vetores de uma folha 1:25.000 na EDGV 3.0: a pasta com os shapefiles ou o `.zip` do BDGEx.
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **Em Windows, esta versão ainda não foi testada.**
+- Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
 O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm no pacote.
@@ -29,11 +31,13 @@ O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm 
 ### Usar
 
 1. Abra **Vetor > Editor de Cartas DSG > Editar carta...**. A ferramenta também está na Caixa de Ferramentas de Processamento, onde é possível rodar várias folhas em lote.
-2. Informe a pasta ou o `.zip` da folha, o JSON com os dados da carta e a pasta de saída.
+2. Informe a pasta ou o arquivo (`.zip` ou `.gpkg`) da folha, o JSON com os dados da carta e a pasta de saída.
 3. Em **Resolução de saída**, escolha 400 dpi (padrão), 300 ou 500.
 4. Leia o relatório na pasta de saída e revise a carta.
 
-O enquadramento (INOM) é calculado pela posição dos vetores.
+A escala e o enquadramento (INOM) são calculados pelos vetores. Se a escala sair errada, escolha-a em **Escala da carta**.
+
+Para rodar de novo na mesma pasta de saída, tire antes do projeto as camadas geradas: o Windows não deixa regravar arquivo aberto.
 
 ### Dados da folha
 
@@ -103,6 +107,7 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --dados minha_folha.
 | `--dados` | JSON com os dados da folha | "Não informado" |
 | `--dpi` | Resolução: `300`, `400` ou `500` | `400` |
 | `--nome` | Nome da carta | o do JSON, ou o INOM |
+| `--escala` | Escala em milhares: `25`, `50` ou `100` | calculada pelos vetores |
 | `--inom` | Enquadramento | calculado pelos vetores |
 | `--municipio`, `--uf` | Lugar que pode sair dos nomes | achado pela posição |
 | `--so-tif`, `--so-pdf` | Gera só um dos formatos | gera os dois |
@@ -118,11 +123,12 @@ As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já 
 | MI 1644-3-NE | 95,6% | 175 | 142 (81%) | 99 (70%) |
 | MI 1644-3-SO | 99,3% | 11 | 9 (82%) | 9 (100%) |
 
-As medidas foram feitas a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
+As medidas são da versão 0.1, em 1:25.000 e a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
 
 ## Limites
 
-- Só foi testado em 1:25.000 e na região de Palmas. Outras escalas rodam como experimento.
+- Só foi testado na região de Palmas.
+- Em 1:50.000 e 1:100.000, a escolha e a posição dos nomes usam o que foi aprendido em 1:25.000, e não houve carta final para comparar. Confira com mais atenção.
 - Coloca mais nomes que o editor humano, e alguns nomes de córrego faltam.
 - Quando não há lugar livre, o número de um ponto cotado ou de uma rodovia aparece encostado em outro símbolo e pede ajuste.
 - Desenha o que está no vetor: erro na origem aparece na carta.
@@ -155,4 +161,4 @@ Dados cartográficos e cartas geradas não entram no repositório; o `.gitignore
 - fontes [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (SIL Open Font License 1.1);
 - [NetworkX](https://networkx.org) (BSD de 3 cláusulas).
 
-Projeto irmão: [generalizador de cartas topográficas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG), que gera a 1:50.000 a partir da 1:25.000.
+Projeto irmão: [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG), que gera a 1:50.000 a partir da 1:25.000 e, em teste, a 1:100.000. A saída dele entra direto neste editor.

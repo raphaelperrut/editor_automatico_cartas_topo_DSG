@@ -7,9 +7,14 @@ uri() é estendido para devolver o nome da tabela também nesse caso.
 """
 import os
 import sys
+import warnings
 
 if os.name == "posix" and not os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import qt6  # noqa: E402
+
+qt6.preparar()  # antes de qualquer código de terceiros
 
 from qgis.core import QgsApplication, QgsDataProvider, QgsDataSourceUri, QgsExpression  # noqa: E402
 
@@ -99,17 +104,42 @@ def _paleta(terceiros):
     QgsProject.instance().setProjectColors(cores)
 
 
+def _campo_repetido():
+    """O QGIS 4 recusa numerar feições num campo que já existe; os algoritmos oficiais fazem isso em cadeia
+    e não usam o segundo campo, que aqui ganha outro nome."""
+    import processing
+    import qgis.processing
+
+    original = processing.run
+
+    def rodar(alg, parametros, *a, **k):
+        if alg == "native:addautoincrementalfield" and hasattr(parametros.get("INPUT"), "fields"):
+            existentes = {f.name().lower() for f in parametros["INPUT"].fields()}
+            nome, n = parametros["FIELD_NAME"], 2
+            while nome.lower() in existentes:
+                nome, n = f"{parametros['FIELD_NAME']}_{n}", n + 1
+            parametros = dict(parametros, FIELD_NAME=nome)
+        return original(alg, parametros, *a, **k)
+
+    processing.run = qgis.processing.run = rodar  # os plugins importam por um nome ou pelo outro
+
+
 def iniciar(terceiros):
     global _app
     if _app is not None:
         return _app
     _app = QgsApplication([], True)
     if os.name == "posix" and not os.environ.get("QGIS_PREFIX_PATH"):
-        QgsApplication.setPrefixPath("/usr", True)
+        import qgis
+
+        # .../share/qgis/python/qgis no pacote próprio; no Debian o módulo fica fora do prefixo, que é /usr
+        raiz = os.path.abspath(os.path.join(os.path.dirname(qgis.__file__), *[os.pardir] * 4))
+        QgsApplication.setPrefixPath(raiz if os.path.isdir(os.path.join(raiz, "share", "qgis", "resources")) else "/usr", True)
     QgsApplication.initQgis()
     base = QgsApplication.pkgDataPath()
-    for p in (os.path.join(base, "python", "plugins"), "/usr/share/qgis/python/plugins", terceiros,
-              os.path.join(terceiros, "bibliotecas")):
+    # as cópias embutidas vêm antes de versões do DSGTools e do Ferramentas de Edição instaladas no QGIS
+    sys.path.insert(0, terceiros)
+    for p in (os.path.join(base, "python", "plugins"), "/usr/share/qgis/python/plugins", os.path.join(terceiros, "bibliotecas")):
         if os.path.isdir(p) and p not in sys.path:
             sys.path.append(p)
     QgsDataProvider.uri = _uri
@@ -118,6 +148,8 @@ def iniciar(terceiros):
     from processing.core.Processing import Processing
 
     Processing.initialize()
+    warnings.simplefilter("ignore")  # o QGIS religa os avisos de função antiga ao carregar
+    _campo_repetido()
     _dsgtools_minimo(terceiros)
     from ferramentas_edicao.modules.processings.provider import Provider
 

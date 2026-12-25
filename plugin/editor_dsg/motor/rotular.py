@@ -68,14 +68,14 @@ def _desenhos(comp, pasta):
     return a, fixo
 
 
-def _agrupar(itens):
+def _agrupar(itens, escala=25):
     """Um complexo com vários prédios de mesmo nome recebe o nome uma vez só."""
     fica, porchave = [], {}
     for it in itens:
         porchave.setdefault((it["texto"], it["grupo"] == "local"), []).append(it)
     for lista in porchave.values():
         generico = lista[0]["texto"].isupper() and len(lista[0]["texto"]) < 9
-        raio = 60 if generico else 1500
+        raio = (60 if generico else 1500) * 25 / escala
         resto = list(lista)
         while resto:
             semente = resto[0]
@@ -300,7 +300,7 @@ def _rios(b, tela, moldura_geom, escala, ocupadas):
     b.inserir("edicao_simb_direcao_corrente_p", [s for s in setas if all(s[0].distance(n[0]) > 12 * mm for n in novos)])
 
 
-def _serras(b):
+def _serras(b, escala):
     """Serra com linha: nome em caixa alta espalhado pela linha."""
     lyr = b["elemnat_toponimo_fisiografico_natural_l"]
     k = [f.name() for f in lyr.fields()]
@@ -309,7 +309,7 @@ def _serras(b):
         if _vazio(f["nome"]):
             continue
         t = f["nome"].upper()
-        mm = f.geometry().length() / 25.0
+        mm = f.geometry().length() / escala
         mud[f.id()] = {k.index("tipo"): 1 if str(f["nome"]).lower().startswith(("serra", "cordilheira", "espinha")) else 2,
                        k.index("texto_edicao"): t, k.index("tamanho_txt"): 12,
                        k.index("espacamento"): round(float(np.clip(mm * 0.7 / len(t) - 2.8, 0, 9)), 1)}
@@ -333,7 +333,7 @@ def _um_nome_por_conjunto(lyr, alcance=300):
 def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, registrar=print):
     fn = {"rural": ps.fonte("CondensedLight"), "local": ps.fonte("CondensedLight"), "ponto": ps.fonte(), "area": ps.fonte()}
     cidade = ps.fonte("CondensedBold", 10)
-    _serras(b)
+    _serras(b, escala)
     _um_nome_por_conjunto(b["constr_ocupacao_solo_l"])
     tela, fixo = _desenhos(comp, pasta)
     ocupadas = []
@@ -397,7 +397,7 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     ie, ino = en.fields().indexOf("texto_edicao"), en.fields().indexOf("nome")
     en.dataProvider().changeAttributeValues({f.id(): {ie: None} for f in en.getFeatures() if _vazio(f[ino])})
     total = len(itens)
-    itens = _agrupar(itens)
+    itens = _agrupar(itens, escala)
     unicos = len(itens)
     itens, improvaveis = _selecionar(itens)
     postos, fora = _escolher(itens, fundo, caixa, ps.pesos())
