@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="br">
+
+   <head>
+      <meta charset="UTF-8">
+      <meta http-equiv="X-UA-Compatible" content="IE=edge">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+   </head>
+
+   <body>
+
+      <div>
+         <p > Help versão 2.0 </p>
+         <hr/>
+         <h2>Descrição:</h2>
+         <h4 style="text-align: center; padding: 6px;">
+            Identifica buracos, sobreposições e vértices não compartilhados nas arestas de uma cobertura poligonal. As arestas são comparadas por uma chave canônica independente de orientação, sem remover os nós intermediários existentes.
+         </h4>
+         <hr />
+      </div>
+
+      <div>
+
+         <h2>Parâmetros:</h2>
+         <p>
+            <span style="margin-bottom: 10px;">
+                &#8226; Camadas do tipo polígono da cobertura terrestre &rarr;  Camadas componentes da Cobertura terrestre de primitiva polígono a serem processadas em busca de buracos e sobreposições.
+            </span>
+            <span style="margin-bottom: 10px;">
+                 &#8226; Camadas de Referência &rarr;  Camada de limite da região a ser analisada.
+             </span>
+            <span style="margin-bottom: 10px;">
+                 &#8226; Tolerância de comparação &rarr;  Grade usada somente para comparar coordenadas próximas; não elimina nós intermediários.
+             </span>
+            <span style="margin-bottom: 10px;">
+                 &#8226; Flags de nós &rarr;  Pontos onde um lado da aresta possui um vértice que não existe no outro lado.
+             </span>
+         </p>  Camadas de Referência
+         <hr />
+
+
+      </div>
+
+      <div>
+         <h2>Exemplo de uso: </h2>
+         <h4>Modelagem EDGV3.0 na escala de 1:25.000 (EPSG):4674</h4>
+
+         <span style="margin-bottom: 10px;"></span> &#8226; Camadas do tipo polígono da cobertura terrestre &rarr;  hid_massa_dagua_a|lml_area_densamente_edificada_a|rel_terreno_exposto_a|veg_brejo_pantano_a|veg_campo_a|veg_floresta_a|veg_mangue_a|veg_reflorestamento_a|verg_veg_cultivada_a</span>
+         <span style="margin-bottom: 10px;"></span> &#8226; Camadas de Referência &rarr;  aux_moldura_a</span>
+         <hr />
+      </div>
+
+      <div>
+         <h2>Exemplo de Flag:</h2>
+         <center><img src= "{}"></center>
+         <p style="text-align: center; font-style: italic;">Camada da cobertura terrestre com sobreposição e buraco.</p>
+         <hr/>
+      </div>
+   </body>
+
+</html>

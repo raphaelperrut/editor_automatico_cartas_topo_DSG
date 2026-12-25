@@ -1,0 +1,4 @@
+* text=auto
+*.bat text eol=crlf
+# Terceiros: guardar byte a byte
+plugin/editor_dsg/terceiros/** -text
