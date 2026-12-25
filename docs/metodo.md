@@ -58,7 +58,7 @@ Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste 
 | MI 1644-1 | 385 | 146 | 354 | 53 |
 | MI 1644-3 | 250 | 124 | 78 | 14 |
 
-Esses números variam um pouco conforme a instalação: em outra rodada da MI 1644-3, no QGIS 3.34, foram 239 nomes colocados e 135 sem lugar livre.
+Vetores de entrada: saída do generalizador 0.3.0.
 
 ## QGIS 4
 
