@@ -2,13 +2,13 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.3.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.4.1.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
 1. Converte os vetores da EDGV 3.0 para a EDGV Topo 1.4, com os mapeamentos oficiais da DSG.
 2. Aplica os algoritmos e os estilos oficiais do plugin [Ferramentas de Edição](https://github.com/dsgoficial/ferramentas_edicao).
-3. Escolhe quais nomes entram, abrevia e procura o melhor lugar para cada um, com regras aprendidas em cartas já editadas.
+3. Escolhe quais nomes entram, abrevia e procura o melhor lugar para cada um, com regras aprendidas em cartas já editadas. Nome que só caberia em cima de outro nome, de símbolo ou de rio é omitido e vai para o relatório.
 4. Monta a folha com moldura, grade, legenda e tabelas, e exporta o GeoTIFF e o PDF.
 
 A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas e alteradas. O método está detalhado em [`docs/metodo.md`](docs/metodo.md).
@@ -31,19 +31,54 @@ O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm 
 ### Usar
 
 1. Abra **Vetor > Editor de Cartas DSG > Editar carta...**. A ferramenta também está na Caixa de Ferramentas de Processamento, onde é possível rodar várias folhas em lote.
-2. Informe a pasta ou o arquivo (`.zip` ou `.gpkg`) da folha, o JSON com os dados da carta e a pasta de saída.
-3. Em **Resolução de saída**, escolha 400 dpi (padrão), 300 ou 500.
-4. Leia o relatório na pasta de saída e revise a carta.
+2. Informe a pasta ou o arquivo (`.zip` ou `.gpkg`) da folha e a pasta de saída.
+3. Preencha o nome da carta. Vazio, a carta leva o MI da folha, como 1644-1.
+4. Preencha as fases da produção: Imageamento, Processamento Digital de Imagens, Aquisição Vetorial, Reambulação, Validação e Edição. Escreva executante e data, como em `1º CGEO;03/2024`, e separe vários executantes com `+`. Fase vazia sai como "Não informado".
+5. Confira as informações técnicas, que já vêm com o [texto padrão](#informações-técnicas), e troque o que for diferente.
+6. Em **Resolução de saída**, escolha 400 dpi (padrão), 300 ou 500.
+7. Leia o relatório na pasta de saída e revise a carta.
 
 A escala e o enquadramento (INOM) são calculados pelos vetores. Se a escala sair errada, escolha-a em **Escala da carta**.
 
 Para rodar de novo na mesma pasta de saída, tire antes do projeto as camadas geradas: o Windows não deixa regravar arquivo aberto.
 
-### Dados da folha
+### Informações técnicas
 
-Nome da carta, fases de produção e informações técnicas vão num arquivo JSON. Copie [`folha_modelo.json`](plugin/editor_dsg/exemplos/folha_modelo.json) e preencha. Dois campos opcionais, `municipio` e `uf`, dizem qual lugar pode sair do nome (com `"municipio": "Palmas"`, "Colégio Estadual X de Palmas" vira "EE X"); sem eles, o município é achado pela posição da folha.
+| Campo | Opção no comando | Texto padrão |
+|---|---|---|
+| Data de criação | `--data-criacao` | mês atual |
+| Data de edição | `--data-edicao` | dia de hoje |
+| PEC planimétrico | `--pec-planimetrico` | A |
+| PEC altimétrico | `--pec-altimetrico` | A |
+| Especificação técnica de representação | `--especificacao` | Norma da Especificação Técnica para Representação de Dados Geoespaciais versão 1.0 (EB80-N-72.006) |
+| Origem dos dados altimétricos | `--origem-altimetrica` | GLO-30 com correção do efeito do dossel vegetativo |
 
-Sem o JSON, a margem sai com "Não informado" no PEC, no datum vertical e no executante.
+**O editor não mede o PEC:** "A" é só o texto padrão. O relatório diz quais itens saíram no padrão; confirme cada um antes de publicar a carta.
+
+### Arquivo JSON (opcional)
+
+O datum vertical e os dados de terceiros não têm campo na tela e vão num arquivo JSON, que também pode trazer os demais itens. O que for alterado na tela vale mais que o JSON. Copie [`folha_modelo.json`](plugin/editor_dsg/exemplos/folha_modelo.json) e preencha. Dois campos opcionais, `municipio` e `uf`, dizem qual lugar pode sair do nome (com `"municipio": "Palmas"`, "Colégio Estadual X de Palmas" vira "EE X"); sem eles, o município é achado pela posição da folha.
+
+Sem o JSON, o datum vertical sai como "Não informado".
+
+## Nomes e símbolos
+
+- Um nome não cobre outro nome, edificação, símbolo, linha de energia nem água. A exceção é o nome do que está na água, como o próprio rio, ponte, praia e ilha.
+- Cruzar a grade, uma via ou um limite é evitado, mas aceito quando não há lugar melhor.
+- O número de um ponto cotado nunca é omitido: sem lugar livre, fica no ponto menos ruim e pede ajuste.
+- A seta de corrente aparece só onde o rio de margem dupla cruza a borda da folha, do lado de dentro.
+- O nome de área especial, como unidade de conservação, sai uma vez por folha, em terra, com a mesma proibição dos demais.
+- O símbolo da ponte segue a via e tem a largura dela; o nome fica ao lado.
+
+Distância máxima entre o nome e a feição:
+
+| Escala | Na carta | No terreno |
+|---|---|---|
+| 1:25.000 | 4,0 mm | 100 m |
+| 1:50.000 | 3,0 mm | 150 m |
+| 1:100.000 | 2,5 mm | 250 m |
+
+**Esses limites são uma escolha deste projeto, não da norma:** a ET-RDG não fixa deslocamento máximo por escala. Eles podem ser trocados em [`limites.json`](plugin/editor_dsg/motor/limites.json).
 
 ## Resolução
 
@@ -53,7 +88,7 @@ Sem o JSON, a margem sai com "Não informado" no PEC, no datum vertical e no exe
 | **400 (padrão)** | 13358 x 9399 | 22 MB | 24 MB | 79 s |
 | 500 | 16697 x 11748 | 30 MB | 33 MB | 96 s |
 
-Medido na folha MI 1644-1-SO, com pico de 4,3 GB de memória nas três. Em folhas densas, a 400 dpi, os arquivos chegam a 32 MB (GeoTIFF) e 35 MB (PDF).
+Medido na folha MI 1644-1-SO, na versão 0.2, com pico de 4,3 GB de memória nas três. Em folhas densas, a 400 dpi, os arquivos chegam a 32 MB (GeoTIFF) e 35 MB (PDF).
 
 A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas três resoluções; muda só a finura do desenho.
 
@@ -64,7 +99,7 @@ A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas
 | `<INOM>.tif` | Carta em GeoTIFF, SIRGAS 2000 |
 | `<INOM>.pdf` | Carta em PDF georreferenciado; é imagem, sem os vetores |
 | `<INOM>.gpkg` | Vetores já editados, com nomes e símbolos nos atributos oficiais de edição |
-| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, nomes sem lugar e nomes omitidos |
+| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
 | `<INOM>_nomes.json` | Posição de cada nome |
 
 ## Ajustar à mão
@@ -93,20 +128,22 @@ O agente precisa trabalhar no computador que tem o QGIS e as folhas. Exemplo de 
 No Windows, com o zip do agente descompactado, o `rodar.bat` encontra o QGIS sozinho (ainda não testado em Windows):
 
 ```bat
-rodar.bat "D:\folhas\minha_folha" "D:\saida" --dados "D:\folhas\minha_folha.json"
+rodar.bat "D:\folhas\minha_folha" "D:\saida" --nome "Nome da Carta" --fase "Edição=1º CGEO;03/2024"
 ```
 
 No Linux, a partir deste repositório:
 
 ```sh
-python3 plugin/editor_dsg/editar_carta.py minha_folha saida --dados minha_folha.json
+python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Carta" --fase "Edição=1º CGEO;03/2024"
 ```
 
 | Opção | Função | Padrão |
 |---|---|---|
-| `--dados` | JSON com os dados da folha | "Não informado" |
+| `--fase` | Fase da produção, como `"Imageamento=1º CGEO;03/2024"`; repita para cada fase | "Não informado" |
+| `--dados` | JSON com os dados da folha | textos padrão |
+| `--data-criacao`, `--pec-planimetrico` e outras | [Informações técnicas](#informações-técnicas) | textos padrão |
 | `--dpi` | Resolução: `300`, `400` ou `500` | `400` |
-| `--nome` | Nome da carta | o do JSON, ou o INOM |
+| `--nome` | Nome da carta | o do JSON, ou o MI |
 | `--escala` | Escala em milhares: `25`, `50` ou `100` | calculada pelos vetores |
 | `--inom` | Enquadramento | calculado pelos vetores |
 | `--municipio`, `--uf` | Lugar que pode sair dos nomes | achado pela posição |
@@ -115,22 +152,23 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --dados minha_folha.
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três, geradas com as regras congeladas:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.1:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| MI 1644-1-SO | 97,1% | 121 | 102 (84%) | 90 (88%) |
-| MI 1644-3-NE | 95,6% | 175 | 142 (81%) | 99 (70%) |
-| MI 1644-3-SO | 99,3% | 11 | 9 (82%) | 9 (100%) |
+| MI 1644-1-SO | 97,1% | 121 | 101 (83%) | 91 (90%) |
+| MI 1644-3-NE | 95,7% | 175 | 153 (87%) | 110 (72%) |
+| MI 1644-3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
-As medidas são da versão 0.1, em 1:25.000 e a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
+**Não é mais um teste cego:** as regras da 0.4 foram escritas depois de ver essas três folhas. Na 0.1, com as regras ainda sem vê-las, os nomes presentes eram 102, 142 e 9. As medidas são em 1:25.000 e a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
 
 ## Limites
 
 - Só foi testado na região de Palmas.
 - Em 1:50.000 e 1:100.000, a escolha e a posição dos nomes usam o que foi aprendido em 1:25.000, e não houve carta final para comparar. Confira com mais atenção.
-- Coloca mais nomes que o editor humano, e alguns nomes de córrego faltam.
-- Quando não há lugar livre, o número de um ponto cotado ou de uma rodovia aparece encostado em outro símbolo e pede ajuste.
+- Em área urbana densa de 1:50.000 e 1:100.000, muitos nomes de escola, igreja e posto são omitidos por falta de lugar. O símbolo continua na carta e o nome vai para o relatório.
+- Quais nomes omitir é escolha do editor, e o motor acerta em parte.
+- Córrego sem trecho livre fica sem nome.
 - Desenha o que está no vetor: erro na origem aparece na carta.
 - As abreviações variaram entre as folhas de treino ("EM" e "EMEF" para escola municipal). Vale fixar um padrão nas regras.
 

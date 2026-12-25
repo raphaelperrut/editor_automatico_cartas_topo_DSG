@@ -60,10 +60,12 @@
  ],
  "info_tecnica": {
   "data_criacao": "MM/AAAA",
+  "data_edicao": "DD/MM/AAAA",
   "datum_vertical": "Imbituba - Santa Catarina",
-  "pec_planimetrico": "Não informado",
-  "pec_altimetrico": "Não informado",
-  "origem_dados_altimetricos": "Não informado",
+  "pec_planimetrico": "A",
+  "pec_altimetrico": "A",
+  "especificacao_representacao": "Norma da Especificação Técnica para Representação de Dados Geoespaciais versão 1.0 (EB80-N-72.006)",
+  "origem_dados_altimetricos": "GLO-30 com correção do efeito do dossel vegetativo",
   "dados_terceiros": []
  }
 }

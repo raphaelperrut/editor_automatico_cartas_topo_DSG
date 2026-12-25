@@ -4,7 +4,9 @@
 Uso:
   python3 editar_carta.py ENTRADA SAIDA [--dados folha.json] [--inom SC-22-Z-B-III-1-NE] [--nome "Nome da carta"]
                           [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300|400|500]
-                          [--escala 25|50|100]
+                          [--escala 25|50|100] [--fase "Imageamento=1º CGEO;03/2024"] ...
+                          [--data-criacao MM/AAAA] [--data-edicao DD/MM/AAAA] [--pec-planimetrico A] [--pec-altimetrico A]
+                          [--especificacao "..."] [--origem-altimetrica "..."]
 
 ENTRADA  pasta com os shapefiles de UMA folha, o .zip do BDGEx ou o .gpkg do generalizador
 SAIDA    pasta onde ficam <INOM>.tif, <INOM>.pdf, <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
@@ -27,19 +29,24 @@ warnings.simplefilter("ignore")
 AQUI = os.path.dirname(os.path.abspath(__file__))
 TERCEIROS = os.path.join(AQUI, "terceiros")
 sys.path.insert(0, os.path.join(AQUI, "motor"))
+sys.path.insert(0, AQUI)
+
+import padroes  # noqa: E402
 
 UFS = dict(AC="Acre", AL="Alagoas", AM="Amazonas", AP="Amapá", BA="Bahia", CE="Ceará", DF="Distrito Federal", ES="Espírito Santo",
            GO="Goiás", MA="Maranhão", MG="Minas Gerais", MS="Mato Grosso do Sul", MT="Mato Grosso", PA="Pará", PB="Paraíba",
            PE="Pernambuco", PI="Piauí", PR="Paraná", RJ="Rio de Janeiro", RN="Rio Grande do Norte", RO="Rondônia", RR="Roraima",
            RS="Rio Grande do Sul", SC="Santa Catarina", SE="Sergipe", SP="São Paulo", TO="Tocantins")
 
-# sem o JSON da folha, a margem diz que o dado não foi informado, em vez de declarar uma precisão que ninguém mediu
+# as seis fases da tabela do rodapé, na ordem em que saem na carta
+FASES = ("Imageamento", "Processamento Digital de Imagens", "Aquisição Vetorial", "Reambulação", "Validação", "Edição")
+NAO_INFORMADO = "Não informado"
+
+# os demais itens das informações técnicas (datas, PEC, especificação, origem da altimetria) estão em padroes.py
 PADRAO = {
     "edicao_produto": "1-DSG", "licenca_produto": "CC-BY-SA 4.0",
-    "fases": [{"nome": "Edição", "executantes": [{"nome": "Não informado", "ano": time.strftime("%m/%Y")}]}],
-    "info_tecnica": {"data_criacao": time.strftime("%m/%Y"), "datum_vertical": "Não informado",
-                     "pec_planimetrico": "Não informado", "pec_altimetrico": "Não informado", "origem_dados_altimetricos": "Não informado",
-                     "dados_terceiros": []},
+    "fases": [],
+    "info_tecnica": {"datum_vertical": NAO_INFORMADO, "dados_terceiros": []},
 }
 
 
@@ -155,6 +162,60 @@ def municipio_do_ponto(lon, lat):
     return None, None
 
 
+def _chave(texto):
+    import unicodedata
+
+    return re.sub(r"[^a-z]", "", unicodedata.normalize("NFD", str(texto).lower()))
+
+
+def executantes(texto):
+    """'1º CGEO;03/2024 + DSG;05/2024' -> [{'nome': '1º CGEO', 'ano': '03/2024'}, ...]"""
+    lista = []
+    for parte in str(texto).split("+"):
+        nome, _, data = parte.partition(";")
+        if nome.strip() or data.strip():
+            lista.append({"nome": nome.strip() or NAO_INFORMADO, "ano": data.strip() or "-"})
+    return lista
+
+
+def juntar_fases(do_json, informadas):
+    """As seis fases, sempre todas e na ordem. Vale o que foi digitado; depois o JSON; o resto sai como não informado."""
+    def valor(v, vazio):
+        return vazio if v in (None, "", "Órgão executante", "MM/AAAA") else v  # textos de exemplo da folha_modelo.json
+
+    achadas = {_chave(f["nome"]): [{"nome": valor(e.get("nome"), NAO_INFORMADO), "ano": valor(e.get("ano"), "-")}
+                                   for e in f.get("executantes", [])]
+               for f in do_json or []}
+    nomes = {_chave(n): n for n in FASES}
+    for item in informadas or []:
+        nome, sinal, resto = item.partition("=")
+        if not sinal or _chave(nome) not in nomes:
+            raise SystemExit(f"ERRO: fase não reconhecida em --fase \"{item}\". Use uma destas: {', '.join(FASES)}, "
+                             'no formato "Fase=Executante;MM/AAAA"')
+        if executantes(resto):
+            achadas[_chave(nome)] = executantes(resto)
+    saida = [{"nome": n, "executantes": achadas.pop(c, None) or [{"nome": NAO_INFORMADO, "ano": "-"}]} for c, n in nomes.items()]
+    # fase que só existe no JSON continua valendo, no fim da tabela
+    extras = {_chave(f["nome"]): f["nome"] for f in do_json or []}
+    return saida + [{"nome": extras[c], "executantes": e} for c, e in achadas.items() if e]
+
+
+def juntar_info(do_json, digitados):
+    """Informações técnicas: vale o que foi digitado, depois o JSON, depois o padrão. Devolve (dados, chaves no padrão)."""
+    info = {**PADRAO["info_tecnica"], **{k: v for k, v in (do_json or {}).items() if v not in (None, "", "MM/AAAA", "DD/MM/AAAA")}}
+    no_padrao = []
+    for chave, opcao, _, _, _ in padroes.INFO:
+        valor = (digitados.get(chave) or "").strip()
+        if valor:
+            info[chave] = valor
+        elif chave not in info:
+            info[chave] = padroes.padrao(chave)
+            no_padrao.append(chave)
+        if chave in padroes.FORMATO_DATA and not padroes.data_valida(str(info[chave])):
+            raise SystemExit(f"ERRO: data não reconhecida em {opcao}: \"{info[chave]}\". Use MM/AAAA ou DD/MM/AAAA")
+    return info, no_padrao
+
+
 def conferir_saidas(arquivos):
     """No Windows, um arquivo aberto em outro programa não pode ser regravado: melhor avisar antes de trabalhar."""
     for arq in arquivos:
@@ -185,7 +246,11 @@ def main():
     p.add_argument("--dados", help="JSON com nome, fases de produção e informações técnicas (veja exemplos/folha_modelo.json)")
     p.add_argument("--escala", type=int, choices=(25, 50, 100), help="escala em milhares (padrão: calculada pelos vetores)")
     p.add_argument("--inom")
-    p.add_argument("--nome")
+    p.add_argument("--nome", help="nome da carta (padrão: o do JSON ou, na falta dele, o MI)")
+    p.add_argument("--fase", action="append", metavar="FASE=EXECUTANTE;MM/AAAA",
+                   help="fase da produção para a tabela do rodapé; repita para cada fase e separe vários executantes com +")
+    for chave, opcao, _, titulo, _ in padroes.INFO:
+        p.add_argument(opcao, dest=chave, help=f"{titulo}" + ("" if chave in padroes.FORMATO_DATA else f" (padrão: {padroes.padrao(chave)})"))
     p.add_argument("--municipio")
     p.add_argument("--uf")
     p.add_argument("--dpi", type=int, choices=(300, 400, 500), default=400, help="resolução de saída (padrão: 400)")
@@ -204,6 +269,7 @@ def main():
     dados = json.loads(json.dumps(PADRAO))
     if a.dados:
         dados.update(json.load(open(a.dados, encoding="utf-8")))
+    dados["info_tecnica"], dados["info_no_padrao"] = juntar_info(dados.get("info_tecnica"), vars(a))
     temp = tempfile.mkdtemp(prefix="editor_dsg_")
     os.makedirs(a.saida, exist_ok=True)
     etapa(2, "lendo a entrada")
@@ -213,7 +279,9 @@ def main():
     if inom != calculado:
         print(f"AVISO: os vetores estão na folha {calculado}, mas foi pedida a {inom}", flush=True)
     dados["inom"] = inom
-    dados["nome"] = a.nome or dados.get("nome") or inom
+    dados["fases"] = juntar_fases(dados.get("fases"), a.fase)
+    if sum(len(f["executantes"]) for f in dados["fases"]) > 8:
+        print("AVISO: a tabela de fases da produção tem mais de 8 linhas e pode encostar na tabela de baixo", flush=True)
     mun, uf = a.municipio or dados.get("municipio"), a.uf or dados.get("uf")
     if not mun:
         mun, uf_achada = municipio_do_ponto(lon, lat)
@@ -232,6 +300,10 @@ def main():
     from ferramentas_edicao.controllers.mapBuilderControllerUtils import MapBuildControllerUtils
     from ferramentas_edicao.modules.mapBuilder.factories.gridFactory.gridFactory import GridFactory
 
+    # sem nome informado, a carta leva o MI (1644-1), e não o INOM (SC-22-Z-B-III-1)
+    nome_json = dados.get("nome")
+    dados["nome"] = a.nome or (nome_json if nome_json not in (None, "", "Nome da carta", inom) else None) or \
+        str(GridFactory().get_MI_MIR_from_inom(inom) or inom)
     epsg = int(MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])))
     escala = int(GridFactory().getScale(inom))
     if escala != 25:
@@ -296,6 +368,14 @@ def fechar(gpkg):
 def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
     L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s, a {dpi} dpi. Rascunho automático: revisar antes de publicar.", "",
          "## Arquivos", ""] + [f"- {os.path.basename(v)}" for v in saidas.values()] + [f"- {os.path.basename(base)}.gpkg (edição em vetor)", ""]
+    if dados.get("info_tecnica"):
+        info, no_padrao = dados["info_tecnica"], dados.get("info_no_padrao", [])
+        L += ["## Informações técnicas", ""]
+        for chave, _, _, titulo, _ in padroes.INFO:
+            L.append(f"- {titulo.split(' (')[0]}: {info[chave]}" + (" (padrão do editor, não informado para esta folha)" if chave in no_padrao else ""))
+        if any(c.startswith("pec_") for c in no_padrao):
+            L.append("- O editor não mede o PEC: confirme a classe antes de publicar.")
+        L.append("")
     if conv:
         L += ["## Conversão", "", f"- Feições gravadas: {conv.get('gravadas')}"]
         for chave, titulo in (("sem_classe", "Classes sem correspondência na EDGV Topo 1.4"),
@@ -309,7 +389,11 @@ def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
         L += [f"- FALHA em {p['passo']}: {p['erro']}" for p in ruins] + [""]
     if nomes:
         L += ["## Nomes", "", f"- Colocados: {len(nomes.get('colocados', []))}"]
-        for chave, titulo in (("sem_lugar", "Sem lugar livre (colocar à mão)"), ("omitidos", "Omitidos pela seleção (conferir)")):
+        if nomes.get("sobreposicoes"):
+            t = nomes["sobreposicoes"]
+            L += [f"- Nomes sobre outro nome: {t['outro nome'] + t['texto_fixo']}; sobre edificação ou símbolo: {t['simbolo']}; sobre rio que não é o "
+                  f"seu: {t['rio']}; sobre linha de energia: {t['energia_l']}; cruzando a grade por falta de lugar melhor: {t['grade']}"]
+        for chave, titulo in (("sem_lugar", "Sem lugar livre, omitidos para não sobrepor (colocar à mão se for importante)"), ("omitidos", "Omitidos pela seleção (conferir)")):
             itens = nomes.get(chave) or []
             L += ["", f"### {titulo}: {len(itens)}", ""] + [f"- {i.get('nome', i) if isinstance(i, dict) else i}" for i in itens]
     open(base + "_relatorio.md", "w", encoding="utf-8").write("\n".join(L) + "\n")

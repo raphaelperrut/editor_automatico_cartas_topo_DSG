@@ -10,6 +10,8 @@ from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingExce
                        QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterString,
                        QgsProject, QgsProjUtils, QgsRasterLayer)
 
+from . import padroes
+
 
 def python_do_qgis():
     """O Python que acompanha o QGIS; dentro do QGIS do Windows, sys.executable é o próprio programa."""
@@ -52,6 +54,8 @@ def ambiente_do_qgis():
 
 
 RESOLUCOES = (300, 400, 500)
+FASES = (("IMAGEAMENTO", "Imageamento"), ("PDI", "Processamento Digital de Imagens"), ("AQUISICAO", "Aquisição Vetorial"),
+         ("REAMBULACAO", "Reambulação"), ("VALIDACAO", "Validação"), ("EDICAO", "Edição"))
 ESCALAS = (None, 25, 50, 100)
 
 
@@ -74,7 +78,12 @@ class EditarCarta(QgsProcessingAlgorithm):
                 "Entrada: a pasta com os shapefiles da folha, o .zip do BDGEx ou a saída do Generalizador de Cartas DSG "
                 "(pasta ou GeoPackage). Os dados de entrada nunca são alterados. "
                 "A escala e o enquadramento (INOM) são calculados pelos vetores.\n\n"
-                "Dados da folha: arquivo JSON com nome, fases de produção e informações técnicas. "
+                "Rodapé: escreva em cada fase da produção quem a executou e quando, como em 1º CGEO;03/2024. "
+                "Para mais de um executante, separe com +. A fase vazia sai como 'Não informado'.\n\n"
+                "Nome da carta: sem preencher, a carta leva o MI da folha.\n\n"
+                "Informações técnicas: datas de criação e de edição, PEC planimétrico e altimétrico, especificação técnica e origem dos "
+                "dados altimétricos. Os campos já vêm com o texto padrão; troque o que for diferente nesta folha. O editor não mede o PEC.\n\n"
+                "Dados da folha (opcional): arquivo JSON com nome, fases de produção e informações técnicas. "
                 "Há um modelo em exemplos/folha_modelo.json, na pasta do plugin.\n\n"
                 "Ajuste à mão: a pasta de saída recebe um GeoPackage com os nomes já posicionados nos atributos oficiais "
                 "de edição. Mova o que quiser no QGIS e rode de novo com a opção de redesenhar.\n\n"
@@ -86,8 +95,17 @@ class EditarCarta(QgsProcessingAlgorithm):
                                                      behavior=pasta, optional=True))
         self.addParameter(QgsProcessingParameterFile(self.ZIP, "Ou um arquivo: .zip do BDGEx ou .gpkg do generalizador", optional=True,
                                                      fileFilter="Vetores da folha (*.zip *.gpkg)"))
-        self.addParameter(QgsProcessingParameterString(self.NOME, "Nome da carta (vazio = o do JSON ou o INOM)", optional=True))
-        self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha (JSON)", extension="json", optional=True))
+        self.addParameter(QgsProcessingParameterString(self.NOME, "Nome da carta (vazio = MI da folha, como 1644-1)", optional=True))
+        for chave, fase in FASES:
+            q = QgsProcessingParameterString(chave, f"Fases da produção: {fase} (executante;MM/AAAA)", optional=True)
+            q.setHelp("Exemplo: 1º CGEO;03/2024. Para mais de um executante, separe com +: 1º CGEO;03/2024 + DSG;05/2024. "
+                      "Vazio sai como 'Não informado'.")
+            self.addParameter(q)
+        for chave, _, campo, titulo, _ in padroes.INFO:
+            data = chave in padroes.FORMATO_DATA
+            self.addParameter(QgsProcessingParameterString(campo, f"Informações técnicas: {titulo}",
+                                                           defaultValue=None if data else padroes.padrao(chave), optional=True))
+        self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha em JSON (opcional; os campos acima valem mais)", extension="json", optional=True))
         self.addParameter(QgsProcessingParameterEnum(self.ESCALA, "Escala da carta", [
             "Automática (pelos vetores)" if e is None else f"1:{e}.000" for e in ESCALAS], defaultValue=0))
         self.addParameter(QgsProcessingParameterEnum(self.DPI, "Resolução de saída", [f"{d} dpi" for d in RESOLUCOES],
@@ -117,6 +135,14 @@ class EditarCarta(QgsProcessingAlgorithm):
         for opcao, valor in (("--nome", txt(self.NOME)), ("--dados", txt(self.DADOS))):
             if valor:
                 cmd += [opcao, valor]
+        for chave, fase in FASES:
+            if txt(chave).strip():
+                cmd += ["--fase", f"{fase}={txt(chave).strip()}"]
+        for chave, opcao, campo, _, _ in padroes.INFO:
+            valor = txt(campo).strip()
+            # o texto padrão da tela não é passado, para não valer mais que o JSON da folha
+            if valor and (chave in padroes.FORMATO_DATA or valor != padroes.padrao(chave)):
+                cmd += [f"{opcao}={valor}"]
         escala = ESCALAS[self.parameterAsEnum(parameters, self.ESCALA, context)]
         cmd += ["--escala", str(escala)] if escala else []
         cmd += ["--dpi", str(RESOLUCOES[self.parameterAsEnum(parameters, self.DPI, context)])]

@@ -10,40 +10,55 @@
 | Edição | Executa em sequência os algoritmos do Ferramentas de Edição: grade, orientação das curvas, identificador de rodovia, torres, símbolos de vegetação e de área, cotas das curvas mestras e outros. Em 1:50.000 e 1:100.000, retira números de rodovia repetidos e pontos de mudança entre ruas. Passo que falha não interrompe os demais e aparece no relatório | `motor/preparar.py` |
 | Texto dos nomes | Abrevia e troca por sigla segundo regras editáveis | `motor/textos.py`, `motor/regras_rotulo.json` |
 | Escolha dos nomes | Regressão logística estima se o nome iria para a carta, pelo tipo da feição, pelo tamanho do nome e pela vizinhança | `motor/pesos_selecao.json` |
-| Posição dos nomes | Gera posições em volta de cada feição e dá nota pelo que fica embaixo do texto (edificação, via, água, curva), pela distância e pelo lado. Depois resolve as sobreposições entre nomes | `motor/posicao.py`, `motor/rotular.py`, `motor/pesos_posicao.json` |
+| Posição dos nomes | Gera posições em volta de cada feição e dá nota pelo que fica embaixo do texto (edificação, via, água, curva), pela distância e pelo lado. Descarta as posições que cobrem símbolo, rio ou linha de energia, lidos do desenho da própria carta, e as que passam da distância máxima. Nome sem posição livre é omitido e listado | `motor/posicao.py`, `motor/rotular.py`, `motor/obstaculos.py`, `motor/pesos_posicao.json`, `motor/limites.json` |
+| Pontes | O símbolo passa a ser um trecho da própria via, com a largura dela, e o corte ou aterro para onde a ponte começa. Em 1:50.000 e 1:100.000, a ponte curta tem pelo menos 1,5 mm | `motor/pontes.py` |
 | Montagem e desenho | Aplica os estilos e a folha modelo oficiais. O texto recorta as linhas de baixo com um contorno de 0,2 mm | `motor/montar.py` |
 
 O diagrama de elevação da margem usa um modelo de elevação interpolado das curvas e dos pontos cotados da própria folha.
+
+## Limites de deslocamento
+
+A ET-RDG (EB80-N-72.006) manda deslocar para manter a leitura, evitar deslocar hidrografia, deixar 0,2 mm entre símbolos e pôr o nome a 0,5 mm da feição. Ela não traz um deslocamento máximo por escala. Os valores usados aqui, de 4,0 mm em 1:25.000, 3,0 mm em 1:50.000 e 2,5 mm em 1:100.000, são uma escolha deste projeto e ficam em `motor/limites.json`. Edificações, torres e pontos cotados não são deslocados.
+
+A seta de corrente fica só junto à borda da folha, do lado de dentro. A ET-RDG prevê também a repetição ao longo do rio, que não é feita, por decisão do projeto.
 
 ## Treino
 
 Oito folhas da MI 1644 (região de Palmas/TO), com os vetores e a carta final editada:
 
 - **Treino:** 1-NO, 1-NE, 1-SE, 3-NO e 3-SE.
-- **Validação:** 1-SO, 3-NE e 3-SO, geradas com as regras já congeladas.
+- **Validação:** 1-SO, 3-NE e 3-SO. Na versão 0.1, foram geradas com as regras já congeladas.
 
 As abreviações saíram da comparação entre o nome no vetor e o texto impresso. Os pesos de posição foram ajustados para reproduzir as escolhas dos editores (logit condicional).
 
 ## Validação
 
+Medidas da versão 0.4.1. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| 1-SO | 97,1% | 121 | 102 (84%) | 90 (88%) |
-| 3-NE | 95,6% | 175 | 142 (81%) | 99 (70%) |
-| 3-SO | 99,3% | 11 | 9 (82%) | 9 (100%) |
+| 1-SO | 97,1% | 121 | 101 (83%) | 91 (90%) |
+| 3-NE | 95,7% | 175 | 153 (87%) | 110 (72%) |
+| 3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
 - **Área com a mesma cor:** quadros de 1 mm de lado, dentro da moldura, cuja cor média difere menos de 10 unidades (Lab).
 - **Nomes conferidos:** os que puderam ser lidos na carta final. Nomes de rio e de córrego e nomes cortados ficaram fora da medida.
-- **Presentes:** praias, pontes e pistas contaram como ausentes, porque a medida só olha os nomes posicionados por este motor.
 - **Posição:** a mediana difere de 5 a 8 mm da escolhida pelo editor humano.
 
-Estas medidas foram feitas na versão 0.1, com as cartas a 300 dpi.
+As cartas foram geradas a 300 dpi.
 
-Depois de ver as folhas de validação, quatro defeitos foram corrigidos: nome repetido em pista de vários trechos, nome da área de proteção sobre a cidade, número de rodovia sumido e a sigla CMEI para "Ensino Infantil". A nova medida quase não mudou (102, 143 e 9 presentes). Essas correções ainda não foram testadas em folha inédita, e as três folhas já não servem como teste cego: uma nova avaliação precisa de folhas que o editor nunca viu.
+Ainda na versão 0.1, depois de ver as folhas de validação, quatro defeitos foram corrigidos: nome repetido em pista de vários trechos, nome da área de proteção sobre a cidade, número de rodovia sumido e a sigla CMEI para "Ensino Infantil". A nova medida quase não mudou (102, 143 e 9 presentes). Essas correções ainda não foram testadas em folha inédita, e as três folhas já não servem como teste cego: uma nova avaliação precisa de folhas que o editor nunca viu.
 
 ## Escalas 1:50.000 e 1:100.000
 
 Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste da 1:100.000 (MI 1644), geradas pelo generalizador. Não há carta final nessas escalas para comparar, e a escolha e a posição dos nomes usam o que foi aprendido em 1:25.000.
+
+| Folha 1:50.000 | Nomes colocados | Sem lugar livre | Omitidos pela seleção | Repetidos no mesmo conjunto |
+|---|---|---|---|---|
+| MI 1644-1 | 385 | 146 | 354 | 53 |
+| MI 1644-3 | 250 | 124 | 78 | 14 |
+
+Vetores de entrada: saída do generalizador 0.3.0.
 
 ## QGIS 4
 
@@ -53,4 +68,4 @@ O código de terceiros foi escrito para o QGIS 3 e continua sem alteração. O m
 
 - As máscaras de texto e as tabelas HTML da folha modelo não funcionam como o plugin espera no QGIS 3.34. O motor contorna as duas coisas sem alterar o plugin.
 - O estilo oficial da Topo 1.4 não tem regra para corte. O motor desenha corte e aterro com medidas lidas nas cartas de treino.
-- O número de ponto cotado e de rodovia não some quando falta lugar livre: aparece encostado em outro símbolo.
+- O número de ponto cotado e de rodovia não some quando falta lugar livre: fica no ponto menos ruim.

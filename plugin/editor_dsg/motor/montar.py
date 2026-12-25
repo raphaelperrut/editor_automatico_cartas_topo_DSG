@@ -140,7 +140,7 @@ def _cotas_sempre(camadas):
     from qgis.core import Qgis
 
     for c in camadas:
-        if c.name() not in ("elemnat_ponto_cotado_p", "edicao_identificador_trecho_rod_p") or c.labeling() is None:
+        if c.name() not in ("elemnat_ponto_cotado_p", "edicao_identificador_trecho_rod_p", "edicao_texto_generico_l") or c.labeling() is None:
             continue
         novo = c.labeling().clone()
         for p in novo.subProviders():
@@ -242,6 +242,11 @@ def montar(gpkg, dados, terceiros, pasta_trabalho, ajustar=None):
     obra = Construtor(componentFactory=ComponentFactory(), versionFolder=dados["versionFolder"])
     obra.setParams(dados, padrao, None, comp, feat, lyr)
     quadros = _achar_quadros(comp, os.path.join(str(obra.productPath), "topoMap.qpt"))
+    # a folha modelo põe sempre a data de hoje; aqui vale a que o usuário informou
+    from ferramentas_edicao.modules.mapBuilder.components.table import Table
+
+    if dados.get("info_tecnica", {}).get("data_edicao"):
+        Table.getDataEdicao = lambda _: dados["info_tecnica"]["data_edicao"]
     obra.run(False)
     _cortes(obra.camadas_carta)
     _cotas_sempre(obra.camadas_carta)
