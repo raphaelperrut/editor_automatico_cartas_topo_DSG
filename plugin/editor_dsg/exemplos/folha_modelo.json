@@ -1,0 +1,69 @@
+{
+ "nome": "Nome da carta",
+ "edicao_produto": "1-DSG",
+ "licenca_produto": "CC-BY-SA 4.0",
+ "fases": [
+  {
+   "nome": "Imageamento",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  },
+  {
+   "nome": "Processamento Digital de Imagens",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  },
+  {
+   "nome": "Aquisição Vetorial",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  },
+  {
+   "nome": "Reambulação",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  },
+  {
+   "nome": "Validação",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  },
+  {
+   "nome": "Edição",
+   "executantes": [
+    {
+     "nome": "Órgão executante",
+     "ano": "MM/AAAA"
+    }
+   ]
+  }
+ ],
+ "info_tecnica": {
+  "data_criacao": "MM/AAAA",
+  "datum_vertical": "Imbituba - Santa Catarina",
+  "pec_planimetrico": "Não informado",
+  "pec_altimetrico": "Não informado",
+  "origem_dados_altimetricos": "Não informado",
+  "dados_terceiros": []
+ }
+}

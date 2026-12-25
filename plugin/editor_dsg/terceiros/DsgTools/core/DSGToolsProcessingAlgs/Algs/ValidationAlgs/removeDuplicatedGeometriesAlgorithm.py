@@ -1,0 +1,161 @@
+# -*- coding: utf-8 -*-
+"""
+/***************************************************************************
+ DsgTools
+                                 A QGIS plugin
+ Brazilian Army Cartographic Production Tools
+                              -------------------
+        begin                : 2018-06-08
+        git sha              : $Format:%H$
+        copyright            : (C) 2018 by Philipe Borba - Cartographic Engineer @ Brazilian Army
+        email                : borba.philipe@eb.mil.br
+ ***************************************************************************/
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+"""
+
+from qgis.PyQt.QtCore import QCoreApplication
+
+from qgis.core import (
+    QgsProcessing,
+    QgsProcessingException,
+    QgsProcessingMultiStepFeedback,
+    QgsProcessingParameterBoolean,
+    QgsProcessingParameterFeatureSink,
+    QgsProcessingParameterVectorLayer,
+)
+
+from ...algRunner import AlgRunner
+from .validationAlgorithm import ValidationAlgorithm
+
+
+class RemoveDuplicatedGeometriesAlgorithm(ValidationAlgorithm):
+    FLAGS = "FLAGS"
+    INPUT = "INPUT"
+    SELECTED = "SELECTED"
+
+    def initAlgorithm(self, config):
+        """
+        Parameter setting.
+        """
+        self.addParameter(
+            QgsProcessingParameterVectorLayer(
+                self.INPUT,
+                self.tr("Input layer"),
+                [QgsProcessing.SourceType.TypeVectorAnyGeometry],
+            )
+        )
+
+        self.addParameter(
+            QgsProcessingParameterBoolean(
+                self.SELECTED, self.tr("Process only selected features")
+            )
+        )
+
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(
+                self.FLAGS, self.tr("{0} Flags").format(self.displayName())
+            )
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        """
+        Here is where the processing itself takes place.
+        """
+        algRunner = AlgRunner()
+        inputLyr = self.parameterAsVectorLayer(parameters, self.INPUT, context)
+        if inputLyr is None:
+            raise QgsProcessingException(
+                self.invalidSourceError(parameters, self.INPUT)
+            )
+        onlySelected = self.parameterAsBool(parameters, self.SELECTED, context)
+        multiStepFeedback = QgsProcessingMultiStepFeedback(2, feedback)
+        multiStepFeedback.setCurrentStep(0)
+        multiStepFeedback.pushInfo(
+            self.tr("Identifying duplicated geometries in layer {0}...").format(
+                inputLyr.name()
+            )
+        )
+        flagLyr = algRunner.runIdentifyDuplicatedGeometries(
+            inputLyr, context, feedback=multiStepFeedback, onlySelected=onlySelected
+        )
+
+        multiStepFeedback.setCurrentStep(1)
+        multiStepFeedback.pushInfo(
+            self.tr("Removing duplicated geometries in layer {0}...").format(
+                inputLyr.name()
+            )
+        )
+        self.removeFeatures(inputLyr, flagLyr, multiStepFeedback)
+
+        return {}
+
+    def removeFeatures(self, inputLyr, flagLyr, feedback):
+        featureList, total = self.getIteratorAndFeatureCount(flagLyr)
+        localTotal = 100 / total if total else 0
+        inputLyr.beginEditCommand(self.tr("Removing duplicates"))
+        inputLyr.startEditing()
+        removeSet = set()
+        for current, feat in enumerate(featureList):
+            # Stop the algorithm if cancel button has been clicked
+            if feedback.isCanceled():
+                break
+            removeSet = removeSet.union(
+                set(
+                    [
+                        i
+                        for i in map(
+                            int, feat["reason"].split("(")[-1].split(")")[0].split(",")
+                        )
+                    ][1::]
+                )
+            )
+            feedback.setProgress(current * localTotal)
+        inputLyr.deleteFeatures(list(removeSet))
+        inputLyr.endEditCommand()
+
+    def name(self):
+        """
+        Returns the algorithm name, used for identifying the algorithm. This
+        string should be fixed for the algorithm, and must not be localised.
+        The name should be unique within each provider. Names should contain
+        lowercase alphanumeric characters only and no spaces or other
+        formatting characters.
+        """
+        return "removeduplicatedgeometries"
+
+    def displayName(self):
+        """
+        Returns the translated algorithm name, which should be used for any
+        user-visible display of the algorithm name.
+        """
+        return self.tr("Remove Duplicated Geometries")
+
+    def group(self):
+        """
+        Returns the name of the group this algorithm belongs to. This string
+        should be localised.
+        """
+        return self.tr("QA Tools: Duplicated Object Handling")
+
+    def groupId(self):
+        """
+        Returns the unique ID of the group this algorithm belongs to. This
+        string should be fixed for the algorithm, and must not be localised.
+        The group id should be unique within each provider. Group id should
+        contain lowercase alphanumeric characters only and no spaces or other
+        formatting characters.
+        """
+        return "DSGTools - QA Tools: Duplicated Object Handling"
+
+    def tr(self, string):
+        return QCoreApplication.translate("RemoveDuplicatedGeometriesAlgorithm", string)
+
+    def createInstance(self):
+        return RemoveDuplicatedGeometriesAlgorithm()

@@ -1,0 +1,6 @@
+Editor de Cartas DSG: GNU GPL versão 3 ou posterior (https://www.gnu.org/licenses/gpl-3.0.html).
+Inclui, em terceiros/, partes sem alteração de projetos da DSG (github.com/dsgoficial) e de outros autores:
+- ferramentas_edicao e DsgTools: GPL v2 (LICENSE em cada pasta). Foram retirados arquivos que o editor não usa (ajuda, ícones, ortoimagem).
+- modelagens: Apache 2.0.
+- fontes Noto Sans: SIL Open Font License 1.1 (OFL.txt na pasta).
+- bibliotecas/networkx: BSD de 3 cláusulas.

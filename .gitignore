@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dados cartográficos e resultados: não entram no repositório
+*.gpkg
+*.gpkg-shm
+*.gpkg-wal
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.qix
+*.tif
+*.tiff
+*.pdf
+*.zip
+
+# O material de terceiros que o editor usa entra inteiro, inclusive os limites municipais do Ferramentas de Edição
+!plugin/editor_dsg/terceiros/**
+__pycache__/
