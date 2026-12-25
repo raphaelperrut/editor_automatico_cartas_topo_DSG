@@ -11,6 +11,7 @@
 | Texto dos nomes | Abrevia e troca por sigla segundo regras editáveis | `motor/textos.py`, `motor/regras_rotulo.json` |
 | Escolha dos nomes | Regressão logística estima se o nome iria para a carta, pelo tipo da feição, pelo tamanho do nome e pela vizinhança | `motor/pesos_selecao.json` |
 | Posição dos nomes | Gera posições em volta de cada feição e dá nota pelo que fica embaixo do texto (edificação, via, água, curva), pela distância e pelo lado. Descarta as posições que cobrem símbolo, rio ou linha de energia, lidos do desenho da própria carta, e as que passam da distância máxima. Nome sem posição livre é omitido e listado | `motor/posicao.py`, `motor/rotular.py`, `motor/obstaculos.py`, `motor/pesos_posicao.json`, `motor/limites.json` |
+| Números da quadrícula | Cada número no meio da folha corre até 11 mm sobre a própria linha, para o trecho com menos símbolos. A edificação genérica que sobrar embaixo recebe `visivel` = 2 e não é desenhada | `motor/grade.py` |
 | Nome único | Pedaços de ponte, pista, praia ou ilha com o mesmo nome, ou encostados em que um nome contém o outro, contam como uma feição. Fica o nome mais completo, no pedaço maior | `motor/rotular.py` |
 | Letra | Compara a largura com que o QGIS desenha cada estilo com a do arquivo da fonte. Se for outra, como acontecia no Windows, troca pela certa e avisa | `motor/letras.py` |
 | Pontes | O símbolo passa a ser um trecho da própria via, com a largura dela, e o corte ou aterro para onde a ponte começa. Em 1:50.000 e 1:100.000, a ponte curta tem pelo menos 1,5 mm | `motor/pontes.py` |
@@ -35,12 +36,12 @@ As abreviações saíram da comparação entre o nome no vetor e o texto impress
 
 ## Validação
 
-Medidas da versão 0.4.2. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+Medidas da versão 0.4.3. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
 
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| 1-SO | 97,1% | 121 | 102 (84%) | 91 (89%) |
-| 3-NE | 95,7% | 175 | 153 (87%) | 110 (72%) |
+| 1-SO | 97,0% | 121 | 102 (84%) | 91 (89%) |
+| 3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
 | 3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
 - **Área com a mesma cor:** quadros de 1 mm de lado, dentro da moldura, cuja cor média difere menos de 10 unidades (Lab).
@@ -55,12 +56,13 @@ Ainda na versão 0.1, depois de ver as folhas de validação, quatro defeitos fo
 
 Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste da 1:100.000 (MI 1644), geradas pelo generalizador. Não há carta final nessas escalas para comparar, e a escolha e a posição dos nomes usam o que foi aprendido em 1:25.000.
 
-| Folha 1:50.000 | Nomes colocados | Sem lugar livre | Omitidos pela seleção |
-|---|---|---|---|
-| MI 1644-1 | 387 | 136 | 355 |
-| MI 1644-3 | 260 | 115 | 77 |
+| Folha | Nomes colocados | Sem lugar livre | Omitidos pela seleção | Repetições eliminadas |
+|---|---|---|---|---|
+| MI 1644-1, 1:50.000 | 392 | 131 | 355 | 62 |
+| MI 1644-3, 1:50.000 | 260 | 115 | 77 | 15 |
+| MI 1644, metade oeste, 1:100.000 | 285 | 95 | 564 | 26 |
 
-Vetores de entrada: saída do generalizador 0.4.0.
+Vetores de entrada: generalizador 0.5.2 nas folhas 1:50.000 e 0.5.4 na 1:100.000. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo.
 
 ## QGIS 4
 

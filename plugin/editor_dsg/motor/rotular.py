@@ -15,6 +15,7 @@ import numpy as np
 from osgeo import gdal
 from qgis.core import NULL, QgsFeatureRequest, QgsGeometry, QgsPointXY, QgsWkbTypes
 
+import grade
 import montar as mt
 import obstaculos as ob
 import posicao as ps
@@ -93,7 +94,7 @@ def _desenhos(comp, pasta):
     mt._rotulos(cam, lambda c: False)
     a = tela("_sem")
     masc = ob.mascaras(comp, lambda: tela("_grupo").img)
-    mt._rotulos(cam, lambda c: c.id() in lig and c.name() not in nossas and c.name() != "edicao_simb_vegetacao_p")
+    mt._rotulos(cam, lambda c: c.id() in lig and c.name() not in nossas and c.name() not in ("edicao_simb_vegetacao_p", "edicao_grid_numerico_p"))
     b = tela("_fixos")
     mt._rotulos(cam, lambda c: c.id() in lig)
     fixo = (np.abs(b.img.astype(np.int16) - a.img).max(2) > 40).astype(np.uint8)
@@ -788,6 +789,9 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     for c in comp._obra.camadas_carta:
         c.reload()
     tela, fixo, masc = _desenhos(comp, pasta)
+    movidos, escondidas, tocam = grade.acomodar(b, tela, masc, fixo, moldura_geom, escala)
+    registrar(f"  ok   números da grade: {movidos} movidos sobre a própria linha, {escondidas} edificações genéricas escondidas embaixo "
+              f"deles, {tocam} ainda tocam um símbolo")
     ocupadas = []
     corregos, corregos_fora = _corregos(b, tela, masc, fixo, moldura_geom, escala, lim)
     fundo = ps.fundo_de(tela.img, fixo)
@@ -908,7 +912,8 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     registrar(f"  ok   sobreposições: {toques['outro nome']} com outro nome, {toques['simbolo']} com símbolo, {toques['rio']} com rio, "
               f"{toques['texto_fixo']} com texto fixo, {toques['energia_l']} com linha de energia; {toques['grade']} nomes cruzam a grade; siglas de vegetação: {movidas} movidas, "
               f"{tiradas} retiradas")
-    return {"sobreposicoes": toques, "colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
+    return {"sobreposicoes": toques, "repetidos": total - unicos + partidos,
+            "grade": {"movidos": movidos, "genericas_escondidas": escondidas, "tocam_simbolo": tocam}, "colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
                           for i in postos + cidades],
             "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora + areas_fora] + corregos_fora,
             "omitidos": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in improvaveis]}

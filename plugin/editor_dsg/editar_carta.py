@@ -9,7 +9,8 @@ Uso:
                           [--especificacao "..."] [--origem-altimetrica "..."]
 
 ENTRADA  pasta com os shapefiles de UMA folha, o .zip do BDGEx ou o .gpkg do generalizador
-SAIDA    pasta onde ficam <INOM>.tif, <INOM>.pdf, <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
+SAIDA    pasta onde ficam o TIFF e o PDF, com o nome do BDGEx (SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>),
+         <INOM>.gpkg (vetores já editados) e <INOM>_relatorio.md
 
 O GeoPackage traz os nomes e símbolos nos atributos oficiais de edição. Depois de mexer nele no QGIS,
 rode de novo com --redesenhar para gerar a carta sem refazer a edição.
@@ -216,6 +217,12 @@ def juntar_info(do_json, digitados):
     return info, no_padrao
 
 
+def nome_bdgex(nome, inom, escala):
+    """Nome do TIFF e do PDF como no BDGEx: SCN_Carta_Topografica_Matricial-PALMAS-S-SC-22-Z-B-III-3-NE-25.000."""
+    limpo = "".join(c for c in str(nome).upper() if c.isalnum() or c == "-").strip("-")
+    return f"SCN_Carta_Topografica_Matricial-{limpo or inom}-{inom}-{escala}.000"
+
+
 def conferir_saidas(arquivos):
     """No Windows, um arquivo aberto em outro programa não pode ser regravado: melhor avisar antes de trabalhar."""
     for arq in arquivos:
@@ -288,8 +295,6 @@ def main():
         uf = uf or uf_achada
     base = os.path.join(os.path.abspath(a.saida), inom)
     gpkg = base + ".gpkg"
-    conferir_saidas([base + ".tif"] * (not a.so_pdf) + [base + ".pdf"] * (not a.so_tif))
-
     import ambiente
 
     ambiente.iniciar(TERCEIROS)
@@ -304,8 +309,10 @@ def main():
     nome_json = dados.get("nome")
     dados["nome"] = a.nome or (nome_json if nome_json not in (None, "", "Nome da carta", inom) else None) or \
         str(GridFactory().get_MI_MIR_from_inom(inom) or inom)
-    epsg = int(MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])))
     escala = int(GridFactory().getScale(inom))
+    carta = os.path.join(os.path.abspath(a.saida), nome_bdgex(dados["nome"], inom, escala))
+    conferir_saidas([carta + ".tif"] * (not a.so_pdf) + [carta + ".pdf"] * (not a.so_tif))
+    epsg = int(MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])))
     if escala != 25:
         print(f"  escala 1:{escala}.000: a posição dos nomes foi aprendida em cartas 1:25.000; confira com mais atenção", flush=True)
     conv, passos, nomes = {}, [], {}
@@ -333,7 +340,7 @@ def main():
         nomes = rotular.rotular(comp, banco, preparar.moldura_da_folha(inom, epsg)[3], temp, mun, uf, escala,
                                 lambda t: print(t, flush=True))
     etapa(70, "desenhando a carta")
-    saidas = montar.exportar(comp, base, a.dpi, pdf=not a.so_tif, tif=not a.so_pdf)
+    saidas = montar.exportar(comp, carta, a.dpi, pdf=not a.so_tif, tif=not a.so_pdf)
     fechar(gpkg)
     if nomes:
         with open(base + "_nomes.json", "w", encoding="utf-8") as arq:
@@ -341,6 +348,7 @@ def main():
     relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio)
     falhas = [s["passo"] for s in passos if not s["ok"]]
     etapa(100, f"pronto em {time.time() - inicio:.0f} s" + (f"; passos com falha: {', '.join(falhas)}" if falhas else ""))
+    print("RELATORIO:", base + "_relatorio.md", flush=True)
     for v in saidas.values():
         print("SAIDA:", v, flush=True)
     import shutil
@@ -393,6 +401,11 @@ def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
             t = nomes["sobreposicoes"]
             L += [f"- Nomes sobre outro nome: {t['outro nome'] + t['texto_fixo']}; sobre edificação ou símbolo: {t['simbolo']}; sobre rio que não é o "
                   f"seu: {t['rio']}; sobre linha de energia: {t['energia_l']}; cruzando a grade por falta de lugar melhor: {t['grade']}"]
+        if "repetidos" in nomes:
+            g = nomes["grade"]
+            L += [f"- Repetições do nome da mesma feição eliminadas: {nomes['repetidos']}",
+                  f"- Números da grade movidos sobre a própria linha: {g['movidos']}; edificações genéricas escondidas embaixo deles: "
+                  f"{g['genericas_escondidas']}; números que ainda tocam um símbolo: {g['tocam_simbolo']}"]
         for chave, titulo in (("sem_lugar", "Sem lugar livre, omitidos para não sobrepor (colocar à mão se for importante)"), ("omitidos", "Omitidos pela seleção (conferir)")):
             itens = nomes.get(chave) or []
             L += ["", f"### {titulo}: {len(itens)}", ""] + [f"- {i.get('nome', i) if isinstance(i, dict) else i}" for i in itens]

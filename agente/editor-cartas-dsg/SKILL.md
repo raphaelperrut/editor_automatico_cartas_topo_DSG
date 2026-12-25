@@ -32,7 +32,7 @@ você prepara os dados da folha, confere e corrige. **Nunca altere os dados de e
    - Resolução: 400 dpi por padrão; `--dpi 300` ou `--dpi 500` se a pessoa pedir.
    - Leva de 1 a 2 minutos e pede uns 5 GB de memória livre por folha. Uma por vez, salvo se houver memória de sobra.
    - Serve o QGIS 4 ou o 3.28 em diante. Sem QGIS na máquina, não tente outro caminho: peça para instalar.
-4. Leia `<INOM>_relatorio.md`. Trate passos com FALHA, classes sem correspondência, nomes sem lugar e nomes omitidos.
+4. O TIFF e o PDF saem com o nome do BDGEx (`SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>`). Leia `<INOM>_relatorio.md`. Trate passos com FALHA, classes sem correspondência, nomes sem lugar e nomes omitidos.
    A linha de sobreposições deve ter zero nome sobre outro nome, edificação, rio e linha de energia. Se não tiver, é
    número de cota sem lugar livre: olhe cada um.
 5. Olhe a carta: recorte o TIFF em quadros de cerca de 1500 pixels e confira cores fora do padrão (vermelho vivo indica
