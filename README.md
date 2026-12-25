@@ -2,7 +2,7 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.4.2.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.4.3.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção da 0.4.2 ainda não foi testada nele.
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e a 0.4.3 também não.
 - Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
@@ -70,6 +70,7 @@ Sem o JSON, o datum vertical sai como "Não informado".
 - Cidade, distrito, vila e povoado sempre têm nome, em negrito para cidade e distrito. A caixa alta é usada em cidade; a norma a reserva a mais de 100 mil habitantes e os vetores não trazem a população, então confira cidade pequena.
 - Ponte, pista, praia e ilha têm um nome só, mesmo quando a feição vem partida na divisa das folhas de origem.
 - Inicial minúscula no vetor é corrigida: "Chac orla Dourada" sai "Chac Orla Dourada".
+- O número da quadrícula no meio da folha corre sobre a própria linha para fugir dos símbolos. A edificação genérica que ainda sobrar embaixo dele não é desenhada, mas continua no GeoPackage. O editor não reduz edificações por densidade; isso é feito no generalizador.
 - O nome de área especial, como unidade de conservação, sai uma vez por folha, em terra, com a mesma proibição dos demais.
 - O símbolo da ponte segue a via e tem a largura dela; o nome fica ao lado.
 
@@ -99,11 +100,13 @@ A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas
 
 | Arquivo | Conteúdo |
 |---|---|
-| `<INOM>.tif` | Carta em GeoTIFF, SIRGAS 2000 |
-| `<INOM>.pdf` | Carta em PDF georreferenciado; é imagem, sem os vetores |
+| `SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>.tif` | Carta em GeoTIFF, SIRGAS 2000 |
+| O mesmo nome, em `.pdf` | Carta em PDF georreferenciado; é imagem, sem os vetores |
 | `<INOM>.gpkg` | Vetores já editados, com nomes e símbolos nos atributos oficiais de edição |
-| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
+| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
 | `<INOM>_nomes.json` | Posição de cada nome |
+
+O nome do GeoTIFF e do PDF segue o padrão do BDGEx, como `SCN_Carta_Topografica_Matricial-PALMAS-S-SC-22-Z-B-III-3-NE-25.000.tif`: nome da carta em maiúsculas e sem espaços, INOM e escala.
 
 ## Ajustar à mão
 
@@ -155,12 +158,12 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Cart
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.2:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.3:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| MI 1644-1-SO | 97,1% | 121 | 102 (84%) | 91 (89%) |
-| MI 1644-3-NE | 95,7% | 175 | 153 (87%) | 110 (72%) |
+| MI 1644-1-SO | 97,0% | 121 | 102 (84%) | 91 (89%) |
+| MI 1644-3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
 | MI 1644-3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
 **Não é mais um teste cego:** as regras da 0.4 foram escritas depois de ver essas três folhas. Na 0.1, com as regras ainda sem vê-las, os nomes presentes eram 102, 142 e 9. As medidas são em 1:25.000 e a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).

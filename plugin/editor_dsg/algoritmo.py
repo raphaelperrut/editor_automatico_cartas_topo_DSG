@@ -173,6 +173,8 @@ class EditarCarta(QgsProcessingAlgorithm):
                 feedback.setProgressText(m.group(2))
             elif linha.startswith("SAIDA: "):
                 arquivos.append(linha[7:])
+            elif linha.startswith("RELATORIO: "):
+                relatorio = linha[11:]
             elif linha.startswith("AVISO") or "FALHA" in linha:
                 feedback.reportError(linha)
             elif linha.startswith("  "):
@@ -180,8 +182,7 @@ class EditarCarta(QgsProcessingAlgorithm):
         if proc.wait() != 0 or not arquivos:
             raise QgsProcessingException("O editor parou antes de terminar:\n" + "\n".join(ultimas))
         self._abrir = [a for a in arquivos if a.endswith(".tif")] if sim(self.CARREGAR) else []
-        base = os.path.splitext(arquivos[0])[0]
-        return {self.SAIDA: saida, self.RELATORIO: base + "_relatorio.md"}
+        return {self.SAIDA: saida, self.RELATORIO: relatorio}
 
     def postProcessAlgorithm(self, context, feedback):
         for a in getattr(self, "_abrir", []):
