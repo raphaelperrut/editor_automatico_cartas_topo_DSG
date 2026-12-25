@@ -2,7 +2,7 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.4.1.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.4.2.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **Em Windows, esta versão ainda não foi testada.**
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção da 0.4.2 ainda não foi testada nele.
 - Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
@@ -67,6 +67,9 @@ Sem o JSON, o datum vertical sai como "Não informado".
 - Cruzar a grade, uma via ou um limite é evitado, mas aceito quando não há lugar melhor.
 - O número de um ponto cotado nunca é omitido: sem lugar livre, fica no ponto menos ruim e pede ajuste.
 - A seta de corrente aparece só onde o rio de margem dupla cruza a borda da folha, do lado de dentro.
+- Cidade, distrito, vila e povoado sempre têm nome, em negrito para cidade e distrito. A caixa alta é usada em cidade; a norma a reserva a mais de 100 mil habitantes e os vetores não trazem a população, então confira cidade pequena.
+- Ponte, pista, praia e ilha têm um nome só, mesmo quando a feição vem partida na divisa das folhas de origem.
+- Inicial minúscula no vetor é corrigida: "Chac orla Dourada" sai "Chac Orla Dourada".
 - O nome de área especial, como unidade de conservação, sai uma vez por folha, em terra, com a mesma proibição dos demais.
 - O símbolo da ponte segue a via e tem a largura dela; o nome fica ao lado.
 
@@ -152,11 +155,11 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Cart
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.1:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.2:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| MI 1644-1-SO | 97,1% | 121 | 101 (83%) | 91 (90%) |
+| MI 1644-1-SO | 97,1% | 121 | 102 (84%) | 91 (89%) |
 | MI 1644-3-NE | 95,7% | 175 | 153 (87%) | 110 (72%) |
 | MI 1644-3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 

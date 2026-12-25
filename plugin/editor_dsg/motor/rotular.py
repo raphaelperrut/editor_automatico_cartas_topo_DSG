@@ -8,6 +8,8 @@ Edição pode mover qualquer nome à mão, como faria numa carta comum.
 import json
 import math
 import os
+import re
+import unicodedata
 
 import numpy as np
 from osgeo import gdal
@@ -16,7 +18,7 @@ from qgis.core import NULL, QgsFeatureRequest, QgsGeometry, QgsPointXY, QgsWkbTy
 import montar as mt
 import obstaculos as ob
 import posicao as ps
-from textos import REGRAS, quebrar, texto_da_carta
+from textos import REGRAS, nome_proprio, quebrar, texto_da_carta
 
 CLASSES = ("constr_edificacao_a", "constr_edificacao_p", "constr_deposito_a", "constr_deposito_p", "constr_ocupacao_solo_a",
            "constr_ocupacao_solo_p", "constr_extracao_mineral_a", "constr_extracao_mineral_p", "infra_elemento_energia_a",
@@ -39,6 +41,17 @@ TOLERA = 3
 
 def _vazio(v):
     return v is None or v == NULL or str(v).strip() == ""
+
+
+def _chave_nome(texto):
+    """Mesmo nome com grafia diferente em duas folhas ("Grota Olho D' Água", "Grota Olho D'água") tem a mesma chave."""
+    t = unicodedata.normalize("NFD", str(texto).lower())
+    return re.sub(r"[^a-z0-9 ]", "", re.sub(r"[-\n]", " ", t)).replace(" ", "")
+
+
+def _palavras(texto):
+    t = unicodedata.normalize("NFD", str(texto).lower())
+    return set(re.sub(r"[^a-z0-9 ]", "", re.sub(r"[-\n]", " ", t)).split())
 
 
 class _Tela:
@@ -91,7 +104,7 @@ def _agrupar(itens, escala=25):
     """Um complexo com vários prédios de mesmo nome recebe o nome uma vez só."""
     fica, porchave = [], {}
     for it in itens:
-        porchave.setdefault((it["texto"], it["grupo"] == "local"), []).append(it)
+        porchave.setdefault((_chave_nome(it["texto"]), it["grupo"] == "local"), []).append(it)
     for lista in porchave.values():
         generico = lista[0]["texto"].isupper() and len(lista[0]["texto"]) < 9
         raio = (60 if generico else 1500) * 25 / escala
@@ -103,6 +116,39 @@ def _agrupar(itens, escala=25):
             fica.append(min(grupo, key=lambda i: math.hypot(i["cx"] - mx, i["cy"] - my) - (40 if i["classe"].endswith("_a") else 0)))
             resto = [i for i in resto if i not in grupo]
     return fica
+
+
+def _um_por_feicao(itens, encosta):
+    """Ponte, pista, praia ou ilha que a junção das folhas deixou em pedaços recebe o nome uma vez na carta.
+
+    São a mesma feição: os pedaços de mesmo nome e os pedaços encostados em que um nome contém o outro ("Ponte Siqueira
+    Campos" e "Ponte Governador José Wilson Siqueira Campos"). Fica o nome mais completo, no pedaço maior.
+    """
+    dono = list(range(len(itens)))
+
+    def raiz(i):
+        while dono[i] != i:
+            i = dono[i]
+        return i
+
+    for i, a in enumerate(itens):
+        for j in range(i):
+            c = itens[j]
+            if a["classe"] != c["classe"]:
+                continue
+            pa, pc = _palavras(a["texto"]), _palavras(c["texto"])
+            if _chave_nome(a["texto"]) == _chave_nome(c["texto"]) or \
+                    (min(len(pa), len(pc)) > 1 and (pa <= pc or pc <= pa) and a["geom"].distance(c["geom"]) <= encosta):
+                dono[raiz(i)] = raiz(j)
+    grupos = {}
+    for i, it in enumerate(itens):
+        grupos.setdefault(raiz(i), []).append(it)
+    fica = []
+    for g in grupos.values():
+        maior = max(g, key=lambda i: (i["geom"].area(), i["geom"].length()))
+        nome = max((i["texto"] for i in g), key=len)
+        fica.append({**maior, "texto": nome, "nome": nome})
+    return fica, len(itens) - len(fica)
 
 
 def _selecionar(itens, corte=0.4):
@@ -296,6 +342,59 @@ def _areas_especiais(b, tela, fundo, moldura_geom, escala, tracos):
     return postos, fora
 
 
+def _localidades(b, tela, fundo, moldura_geom, escala, alcance_mm=(8, 16, 30)):
+    """Nome de cidade, vila e povoado: entra sempre, antes dos outros, perto do ponto e de preferência na mancha urbana.
+
+    O nome em destaque pode cobrir rua, como nas cartas finais. Não cobre água, linha de energia nem outro texto; símbolo,
+    só quando não há lugar sem nenhum, e então no ponto em que cobre menos. Os demais nomes desviam dele.
+    """
+    lyr = b["llp_localidade_p"]
+    postos = []
+    for f in sorted((f for f in lyr.getFeatures() if f["tipo"] in range(1, 8) and not _vazio(f["nome"])), key=lambda f: f["tipo"]):
+        g = f.geometry()
+        if ("visivel" in f.fields().names() and f["visivel"] == 2) or not g.intersects(moldura_geom):
+            continue
+        cidade = f["tipo"] in (1, 2, 3)
+        texto = nome_proprio(f["nome"])
+        if cidade and float(f["populacao"] or 0) >= 100000:  # ET-RDG, 1.4.5: caixa alta a partir de 100 mil habitantes
+            texto = texto.upper()
+        fnt = ps.fonte("CondensedBold" if cidade else "Condensed", 10 if f["tipo"] < 5 else 8)
+        c, r = tela.px(*g.centroid().asPoint())
+        escolhido = None
+        for alcance in alcance_mm:
+            cands = []
+            for nl in (1, 2):
+                q = quebrar(texto, nl)
+                if q is None:
+                    continue
+                w, h = ps.medir(q, fnt)
+                d = np.arange(-alcance * PX_MM, alcance * PX_MM + 1, 8)
+                xs, ys = np.meshgrid(c - w / 2 + d, r - h / 2 + d)
+                xs, ys = xs.ravel(), ys.ravel()
+
+                def cobre(plano, m=8):
+                    return ps.soma(fundo[plano], xs - m, ys - m, xs + w + m, ys + h + m)
+
+                bom = (cobre("fora") == 0) & (cobre("rio") <= TOLERA) & (cobre("energia_l") == 0) & (cobre("texto_fixo") <= TOLERA)
+                for o in postos:
+                    _, ox, oy, ow, oh = o["cand"][0][:5]
+                    bom &= (xs > ox + ow + 12) | (xs + w < ox - 12) | (ys > oy + oh + 12) | (ys + h < oy - 12)
+                longe = np.hypot(xs + w / 2 - c, ys + h / 2 - r) / PX_MM
+                nota = -0.15 * longe - 8 * cobre("traco") / (w * h) - 1.0 * (cobre("grade") > TOLERA) + 3 * cobre("urbana") / (w * h) - 0.3 * (nl == 2)
+                simb = cobre("simbolo", 4)
+                cands += [(float(nota[j]), float(xs[j]), float(ys[j]), w, h, q, "C", float(simb[j])) for j in np.flatnonzero(bom)]
+            limpas = [k for k in cands if k[7] <= TOLERA]
+            if limpas:
+                escolhido = max(limpas)
+                break
+            if cands and alcance == alcance_mm[-1]:
+                escolhido = min(cands, key=lambda k: (k[7], -k[0]))
+        if escolhido:
+            postos.append({"classe": "llp_localidade_p", "fid": f.id(), "texto": texto, "nome": str(f["nome"]), "fonte": fnt,
+                           "cand": [escolhido[:7]], "j": 0})
+    return postos
+
+
 def _setas(nomes, principais, agua, moldura_geom, escala, evitar, faixa_mm):
     """Seta de corrente só onde o rio cruza a borda da folha, do lado de dentro.
 
@@ -445,7 +544,7 @@ def _corregos(b, tela, masc, fixo, moldura_geom, escala, lim):
             continue
         limpar[f.id()] = {it: None}
         if f["tipo"] != 4 and f["visivel"] == 1:
-            g = grupos.setdefault(str(f["texto_edicao"]), [[], 6])
+            g = grupos.setdefault(_chave_nome(f["texto_edicao"]), [[], 6, nome_proprio(f["texto_edicao"])])
             g[0].append(f.geometry())
             g[1] = max(g[1], 6 if _vazio(f["tamanho_txt"]) else f["tamanho_txt"])
     lyr.dataProvider().changeAttributeValues(limpar)
@@ -500,7 +599,7 @@ def _corregos(b, tela, masc, fixo, moldura_geom, escala, lim):
                     achadas.append((nota, t, C, R))
         return achadas
 
-    for texto, (linhas, corpo) in grupos.items():
+    for linhas, corpo, texto in grupos.values():
         eixo = QgsGeometry.unaryUnion(linhas).mergeLines()
         nome_cands = _ao_longo(eixo, texto, corpo, 0.88)
         if not nome_cands:
@@ -544,13 +643,13 @@ def _serras(b, escala):
 
 
 def _um_nome_por_conjunto(lyr, alcance=300):
-    """Pista desenhada em vários trechos vizinhos recebe um nome só, no trecho mais longo."""
+    """Feição desenhada em vários pedaços recebe um nome só, no pedaço maior. alcance None: um nome na folha toda."""
     it, postos, mud = lyr.fields().indexOf("texto_edicao"), [], {}
-    for f in sorted(lyr.getFeatures(), key=lambda f: -f.geometry().length()):
+    for f in sorted(lyr.getFeatures(), key=lambda f: (-f.geometry().area(), -f.geometry().length())):
         t = f["texto_edicao"]
         if _vazio(t):
             continue
-        if any(t == u and f.geometry().distance(g) < alcance for u, g in postos):
+        if any(_chave_nome(t) == _chave_nome(u) and (alcance is None or f.geometry().distance(g) < alcance) for u, g in postos):
             mud[f.id()] = {it: None}
         else:
             postos.append((t, f.geometry()))
@@ -558,7 +657,9 @@ def _um_nome_por_conjunto(lyr, alcance=300):
 
 
 def _prontos(b, tela, moldura_geom, escala):
-    """Itens das classes cujo texto já vem do vetor (ponte, pista, praia, ilha, cota) e o estilo poria sobre a feição."""
+    """Itens das classes cujo texto já vem do vetor (ponte, pista, praia, ilha, cota) e o estilo poria sobre a feição.
+
+    Devolve (itens, quantos nomes repetidos da mesma feição saíram)."""
     itens = []
     for classe, (pt, fam, prioridade, na_agua) in PRONTOS.items():
         lyr = b[classe]
@@ -585,7 +686,7 @@ def _prontos(b, tela, moldura_geom, escala):
                 corpo = _corpo_area(f.geometry().area() / escala ** 2)
             elif classe == "elemnat_toponimo_fisiografico_natural_p" and not _vazio(f["tamanho_txt"]):
                 corpo = f["tamanho_txt"]
-            texto = str(int(round(float(f["cota"])))) if cota else str(f["texto_edicao"])
+            texto = str(int(round(float(f["cota"])))) if cota else "\n".join(map(nome_proprio, str(f["texto_edicao"]).split("\n")))
             if classe == "elemnat_ilha_a":
                 texto = texto.upper()
             caixas = []
@@ -608,12 +709,13 @@ def _prontos(b, tela, moldura_geom, escala):
             c, r = tela.px(p.x(), p.y())
             it = {"classe": classe, "fid": f.id(), "texto": texto, "grupo": "area" if classe.endswith("_a") else "ponto", "cx": c, "cy": r,
                   "caixa": caixas[0], "caixas": caixas, "fonte": ps.fonte(peso, corpo), "nome": texto, "prioridade": prioridade,
-                  "tipo": 0, "na_agua": na_agua, "forcar": cota,
+                  "tipo": 0, "na_agua": na_agua, "forcar": cota, "geom": g,
                   "linhas": classe.startswith("elemnat_toponimo") and len(texto) < 20}
             itens.append(it)
         lyr.dataProvider().changeAttributeValues(limpar)
     sem_cota = [i for i in itens if i["classe"] != "elemnat_ponto_cotado_p"]
-    return _agrupar(sem_cota, escala) + [i for i in itens if i["classe"] == "elemnat_ponto_cotado_p"]
+    unicos, repetidos = _um_por_feicao(sem_cota, 1.0 * escala)
+    return unicos + [i for i in itens if i["classe"] == "elemnat_ponto_cotado_p"], repetidos
 
 
 def _vegetacao(b, tela, postos, fundo, escala, alcance_mm=8):
@@ -680,6 +782,7 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     cidade = ps.fonte("CondensedBold", 10)
     _serras(b, escala)
     _um_nome_por_conjunto(b["constr_ocupacao_solo_l"])
+    _um_nome_por_conjunto(b["infra_pista_pouso_a"], None)
     lim = ob.limites(escala)
     _rios(b, moldura_geom, escala, lim["seta_da_borda_mm"])
     for c in comp._obra.camadas_carta:
@@ -708,6 +811,20 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     fora_dela = Image.new("L", (fixo.shape[1], fixo.shape[0]), 1)
     ImageDraw.Draw(fora_dela).polygon([tela.px(p.x(), p.y()) for p in anel], fill=0)
     fundo["fora"] = integral(np.asarray(fora_dela, np.uint8))
+    # mancha urbana, para o nome da localidade cair dentro dela
+    mancha = Image.new("L", (fixo.shape[1], fixo.shape[0]), 0)
+    for u in b["cobter_area_edificada_a"].getFeatures():
+        g = u.geometry()
+        for poligono in (g.asMultiPolygon() if g.isMultipart() else [g.asPolygon()]):
+            ImageDraw.Draw(mancha).polygon([tela.px(p.x(), p.y()) for p in poligono[0]], fill=1)
+    fundo["urbana"] = integral(np.asarray(mancha, np.uint8))
+    cidades = _localidades(b, tela, fundo, moldura_geom, escala)
+    toques_cidade = _conferir(cidades, fundo)
+    for i in cidades:
+        _, x, y, w, h = i["cand"][0][:5]
+        fixo[max(0, int(y) - 8):int(y + h) + 8, max(0, int(x) - 8):int(x + w) + 8] = 1
+    fundo["texto_fixo"] = integral(fixo)
+    com_lugar = {i["fid"] for i in cidades}
     areas, areas_fora = _areas_especiais(b, tela, fundo, moldura_geom, escala, lim["tracos_sob_nome_max"])
     toques_area = _conferir(areas, fundo)  # antes de o próprio nome virar texto fixo
     for i in areas:
@@ -715,6 +832,8 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
         fixo[max(0, int(y) - 10):int(y + h) + 10, max(0, int(x) - 10):int(x + w) + 10] = 1
     fundo["texto_fixo"] = integral(fixo)
     itens, sem_tipo = [], set(REGRAS["sem_nome"]["tipos"])
+    pistas = b["infra_pista_pouso_a"]
+    das_pistas, com_terminal = {_chave_nome(f["texto_edicao"]) for f in pistas.getFeatures() if not _vazio(f["texto_edicao"])}, set()
     for classe in CLASSES:
         lyr = b[classe]
         k = [f.name() for f in lyr.fields()]
@@ -724,7 +843,13 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
         limpar = {}
         for f in lyr.getFeatures():
             limpar[f.id()] = {it: None}
+            # o terminal com o nome do aeroporto dá o nome; a pista não o repete
+            if classe.startswith("constr_edificacao") and not _vazio(f["nome"]) and _chave_nome(f["nome"]) in das_pistas:
+                das_pistas.discard(_chave_nome(f["nome"]))
+                com_terminal.add(_chave_nome(f["nome"]))
             tipo = f["tipo"] if "tipo" in k else None
+            if classe == "llp_localidade_p" and f.id() in com_lugar:
+                continue
             if _vazio(f["nome"]) or tipo in sem_tipo or ("visivel" in k and f["visivel"] == 2):
                 continue
             g = f.geometry().intersection(moldura_geom)
@@ -757,10 +882,10 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
     itens = _agrupar(itens, escala)
     unicos = len(itens)
     itens, improvaveis = _selecionar(itens)
-    prontos = _prontos(b, tela, moldura_geom, escala)
+    prontos, partidos = _prontos(b, tela, moldura_geom, escala)
     postos, fora = _escolher(itens + prontos, fundo, ps.pesos(), lim["nome_max_mm"] * PX_MM, lim["tracos_sob_nome_max"])
     mud = {}
-    for it in postos:
+    for it in postos + cidades:
         nota, x, y, w, h, q, lado = it["cand"][it["j"]]
         k = [f.name() for f in b[it["classe"]].fields()]
         ux, uy = tela.utm(x, y + h + 5.0 * it["fonte"].size / 25)  # o QGIS ancora na descendente da última linha
@@ -769,17 +894,21 @@ def rotular(comp, b, moldura_geom, pasta, municipio=None, uf=None, escala=25, re
         mud.setdefault(it["classe"], {})[it["fid"]] = {k.index(c): val for c, val in v.items() if c in k}
     for classe, m in mud.items():
         b[classe].dataProvider().changeAttributeValues(m)
+    postas = {_chave_nome(i["nome"]) for i in postos if i["classe"].startswith("constr_edificacao")} & com_terminal
+    ip = pistas.fields().indexOf("texto_edicao")
+    pistas.dataProvider().changeAttributeValues({f.id(): {ip: None} for f in pistas.getFeatures()
+                                                 if not _vazio(f["texto_edicao"]) and _chave_nome(f["texto_edicao"]) in postas})
     movidas, tiradas = _vegetacao(b, tela, postos, fundo, escala)
     for c in comp._obra.camadas_carta:
         c.reload()
-    toques = {n: v + toques_area[n] for n, v in _conferir(postos, fundo).items()}
-    registrar(f"  ok   nomes: {len(postos)} colocados, {len(fora)} sem lugar, {len(improvaveis)} omitidos pela seleção, "
-              f"{total - unicos} repetidos no mesmo conjunto")
+    toques = {n: v + toques_area[n] + toques_cidade[n] for n, v in _conferir(postos, fundo).items()}
+    registrar(f"  ok   nomes: {len(postos) + len(cidades)} colocados, {len(fora)} sem lugar, {len(improvaveis)} omitidos pela seleção, "
+              f"{total - unicos + partidos} repetidos na mesma feição ou conjunto")
     registrar(f"  ok   cursos d'água de margem simples: {corregos} nomes colocados, {len(corregos_fora)} sem trecho livre")
     registrar(f"  ok   sobreposições: {toques['outro nome']} com outro nome, {toques['simbolo']} com símbolo, {toques['rio']} com rio, "
               f"{toques['texto_fixo']} com texto fixo, {toques['energia_l']} com linha de energia; {toques['grade']} nomes cruzam a grade; siglas de vegetação: {movidas} movidas, "
               f"{tiradas} retiradas")
     return {"sobreposicoes": toques, "colocados": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"], "px": [float(v) for v in i["cand"][i["j"]][1:5]]}
-                          for i in postos],
+                          for i in postos + cidades],
             "sem_lugar": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in fora + areas_fora] + corregos_fora,
             "omitidos": [{"texto": i["texto"], "nome": i["nome"], "classe": i["classe"]} for i in improvaveis]}

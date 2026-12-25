@@ -251,6 +251,10 @@ def montar(gpkg, dados, terceiros, pasta_trabalho, ajustar=None):
     _cortes(obra.camadas_carta)
     _cotas_sempre(obra.camadas_carta)
     _sem_mascaras(obra.camadas_carta)
+    import letras
+
+    for estilo, (fam, est, estica) in letras.acertar(obra.camadas_carta).items():
+        print(f"  ok   letra {estilo}: o QGIS usava outra; trocada por {fam} {est}" + (f", estreitada a {estica}%" if estica != 100 else ""), flush=True)
     if QT_VERSION >= 0x060000:
         import quadros as qd
 

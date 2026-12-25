@@ -87,7 +87,9 @@ def completar(b, registrar=print):
         and not any(r.intersects(f.geometry().buffer(3, 4)) and
                     r.intersection(f.geometry().buffer(3, 4)).length() > 0.5 * f.geometry().length() for r in rodovias)})
     # a letra do nome da cidade depende da população; sem ela o nome não é desenhado
-    aplicar("llp_localidade_p", lambda f: {"populacao": 100000} if f["tipo"] in (1, 2, 3) else {})
+    # (ET-RDG, 1.4.5: negrito; caixa alta só acima de 100 mil habitantes, o que não se espera de um distrito)
+    aplicar("llp_localidade_p", lambda f: {"populacao": 50000 if str(f["nome"]).lower().startswith("distrito") else 100000}
+            if f["tipo"] in (1, 2, 3) else {})
     # via sem pavimento com canteiro não tem símbolo no estilo oficial e sairia em vermelho
     nv = [f.name() for f in vias.fields()]
     ruins = {f.id(): {nv.index("canteiro_divisorio"): 2} for f in vias.getFeatures()

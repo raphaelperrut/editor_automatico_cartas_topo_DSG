@@ -43,6 +43,9 @@ você prepara os dados da folha, confere e corrige. **Nunca altere os dados de e
 
 ## Regras
 
+- Uma feição, um nome: se a junção de folhas repetir o nome de ponte, pista, praia ou ilha, deixe só um. Nome de cidade e
+  de distrito nunca fica de fora.
+- Se o motor avisar que trocou a letra e houver nomes encostados, confira a instalação da Noto Sans no computador.
 - Não ponha de volta um nome omitido por falta de lugar se ele for cobrir outro nome, edificação ou rio. A distância
   máxima entre nome e feição está em `editor_dsg/motor/limites.json` (4 mm em 1:25.000, 3 mm em 1:50.000, 2,5 mm em
   1:100.000). É escolha do projeto: a ET-RDG não fixa esse limite.
