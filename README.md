@@ -2,7 +2,7 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.5.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.6.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e a 0.5.0 também não rodou.
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e nem a 0.5.0 nem a 0.6.0 rodaram nele.
 - Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
@@ -66,6 +66,9 @@ Sem o JSON, o datum vertical sai como "Não informado".
 - Um nome não cobre outro nome, edificação, símbolo, linha de energia nem água. A exceção é o nome do que está na água, como o próprio rio, ponte, praia e ilha.
 - Cruzar a grade, uma via ou um limite é evitado, mas aceito quando não há lugar melhor.
 - O número de um ponto cotado nunca é omitido: sem lugar livre, fica no ponto menos ruim e pede ajuste.
+- Nenhum símbolo pontual fica sobre outro. A edificação comum sem nome, a marca de torre e o símbolo repetido são retirados; os demais andam até 1,5 mm na carta. Sem lugar, o símbolo é omitido e o relatório diz qual foi. O que sai do desenho continua no GeoPackage.
+- A bandeira de escola, a cruz de templo e o símbolo de saúde de um prédio desenhado em planta trocam de lado, encostados nele. O prédio não se move.
+- O nome do afluente fica só no braço dele, nunca no lago do rio principal, mesmo quando o vetor leva a linha até o meio do lago. No braço estreito a letra diminui; se nem assim couber, o nome vai para o trecho de margem simples ou para a margem.
 - A seta de corrente aparece só onde o rio de margem dupla cruza a borda da folha, do lado de dentro.
 - Cidade, distrito, vila e povoado sempre têm nome, em negrito para cidade e distrito. A caixa alta é usada em cidade; a norma a reserva a mais de 100 mil habitantes e os vetores não trazem a população, então confira cidade pequena.
 - Ponte, pista, praia e ilha têm um nome só, mesmo quando a feição vem partida na divisa das folhas de origem.
@@ -82,7 +85,7 @@ Distância máxima entre o nome e a feição:
 | 1:50.000 | 3,0 mm | 150 m |
 | 1:100.000 | 2,5 mm | 250 m |
 
-**Esses limites são uma escolha deste projeto, não da norma:** a ET-RDG não fixa deslocamento máximo por escala. Eles podem ser trocados em [`limites.json`](plugin/editor_dsg/motor/limites.json).
+**Esses limites e o de 1,5 mm dos símbolos são uma escolha deste projeto, não da norma:** a ET-RDG não fixa deslocamento máximo por escala. Eles podem ser trocados em [`limites.json`](plugin/editor_dsg/motor/limites.json).
 
 ## Resolução
 
@@ -103,7 +106,7 @@ A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas
 | `SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>.tif` | Carta em GeoTIFF, SIRGAS 2000 |
 | O mesmo nome, em `.pdf` | Carta em PDF georreferenciado; é imagem, sem os vetores |
 | `<INOM>.gpkg` | Vetores já editados, com nomes e símbolos nos atributos oficiais de edição |
-| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
+| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, símbolos deslocados e omitidos, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
 | `<INOM>_nomes.json` | Posição de cada nome |
 | `<INOM>_folha.json` | Nome e rodapé da carta, usados no redesenho |
 | `<INOM>_correcoes.json` | Correções pedidas ao agente, se houver |
@@ -119,8 +122,6 @@ O plugin edita o lote e você revisa. Nas cartas reprovadas, o agente de IA corr
 1. O agente acha a feição no GeoPackage da carta, pelo nome ou pelo lugar, e grava a correção. Se uma da lista não puder ser feita, nenhuma é gravada e ele diz por quê.
 2. Redesenha a carta com o mesmo nome e o mesmo rodapé.
 3. Mostra antes e depois de cada correção e lista qualquer outro ponto da carta que tenha mudado.
-
-O nome de rio que acompanha a curva é posicionado pelo QGIS na hora de desenhar. Por isso, um ou outro pode andar alguns milímetros no primeiro redesenho; quando isso acontece, o lugar aparece nessa lista.
 
 | Corrige | Não corrige: mude no vetor e edite de novo |
 |---|---|
@@ -206,12 +207,12 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Cart
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.5.0:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.6.0:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
 | MI 1644-1-SO | 97,0% | 121 | 101 (83%) | 90 (89%) |
-| MI 1644-3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
+| MI 1644-3-NE | 95,5% | 175 | 152 (87%) | 110 (72%) |
 | MI 1644-3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
 **Não é mais um teste cego:** as regras da 0.4 foram escritas depois de ver essas três folhas. Na 0.1, com as regras ainda sem vê-las, os nomes presentes eram 102, 142 e 9. As medidas são em 1:25.000 e a 300 dpi, a resolução das cartas finais. A posição mediana dos nomes difere de 5 a 8 mm da escolhida pelo editor humano. Como cada número foi medido, e o que mudou depois, está em [`docs/metodo.md`](docs/metodo.md#validação).
@@ -223,6 +224,7 @@ As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já 
 - Em área urbana densa de 1:50.000 e 1:100.000, muitos nomes de escola, igreja e posto são omitidos por falta de lugar. O símbolo continua na carta e o nome vai para o relatório.
 - Quais nomes omitir é escolha do editor, e o motor acerta em parte.
 - Córrego sem trecho livre fica sem nome.
+- A contagem de sobreposições do relatório não inclui os nomes de rio: confira-os na carta.
 - Desenha o que está no vetor: erro na origem aparece na carta.
 - As abreviações variaram entre as folhas de treino ("EM" e "EMEF" para escola municipal). Vale fixar um padrão nas regras.
 

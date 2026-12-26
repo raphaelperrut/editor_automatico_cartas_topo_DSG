@@ -404,6 +404,15 @@ class Carta:
                     if "justificativa_txt" in campos:
                         muda["justificativa_txt"] = int(just)
                 muda.update(label_x=float(x), label_y=float(y))
+                if acao == "trocar_texto" and not cota and r["texto"] and not desl and not c.get("para"):
+                    # o lado encostado na feição fica onde está; o que encolhe ou cresce é o outro
+                    a, n = self.caixa(r, r["texto"], x, y), self.caixa(r, texto, x, y)
+                    fx = r["onde"][0]
+                    encosto = 1.0 if fx > a[2] else 0.0 if fx < a[0] else {3: 1.0, 2: 0.5}.get(int(just), 0.0)
+                    x += encosto * ((a[2] - a[0]) - (n[2] - n[0]))
+                    if r["onde"][1] > a[3]:  # nome abaixo da feição: vale a borda de cima
+                        y += (a[3] - a[1]) - (n[3] - n[1])
+                    muda.update(label_x=float(x), label_y=float(y))
                 avisos = [] if cota else self._avisos(r, texto, x, y)
         elif acao == "ocultar_nome":
             if not r["texto"]:

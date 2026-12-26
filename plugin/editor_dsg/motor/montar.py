@@ -137,7 +137,7 @@ def _achar_quadros(comp, modelo):
 def _cotas_sempre(camadas):
     """No estilo oficial, o número do ponto cotado e o da rodovia somem quando encostam em outro texto ou símbolo.
     Aqui eles procuram lugar livre e, se não houver, aparecem assim mesmo."""
-    from qgis.core import Qgis
+    from qgis.core import Qgis, QgsLabelLineSettings
 
     for c in camadas:
         if c.name() not in ("elemnat_ponto_cotado_p", "edicao_identificador_trecho_rod_p", "edicao_texto_generico_l") or c.labeling() is None:
@@ -148,6 +148,11 @@ def _cotas_sempre(camadas):
             lugar = s.placementSettings()
             lugar.setOverlapHandling(Qgis.LabelOverlapHandling.AllowOverlapIfRequired)
             s.setPlacementSettings(lugar)
+            if c.name() == "edicao_texto_generico_l":  # a linha já é o lugar escolhido: o texto não corre sobre ela de um desenho para outro
+                eixo = s.lineSettings()
+                eixo.setLineAnchorPercent(0.5)
+                eixo.setAnchorType(QgsLabelLineSettings.AnchorType.Strict)
+                s.setLineSettings(eixo)
             novo.setSettings(s, p)
         c.setLabeling(novo)
 

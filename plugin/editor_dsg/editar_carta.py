@@ -456,6 +456,19 @@ def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
                   f"seu: {t['rio']}; sobre linha de energia: {t['energia_l']}; cruzando a grade por falta de lugar melhor: {t['grade']}"]
         if "repetidos" in nomes:
             g = nomes["grade"]
+            sb = nomes["simbolos"]
+            band = [m for m in sb["movidos"] if m["classe"] == "edicao_simb_area_p"]  # bandeira de prédio: muda de lado, a posição do prédio é a mesma
+            sb = {**sb, "movidos": [m for m in sb["movidos"] if m not in band]}
+            L += [f"- Símbolos que ficavam sobre outro: {len(sb['movidos'])} deslocados até {max([m['mm'] for m in sb['movidos']] or [0]):.1f} mm; "
+                  f"{len(band)} bandeiras de escola, templo ou saúde trocadas de lado no próprio prédio; "
+                  f"{sb['comuns']} edificações comuns, {sb['torres']} torres e {sb['repetidos']} repetições retiradas; {len(sb['omitidos'])} omitidos"]
+            L += [f"  - {m['nome'] or m['classe'] + ' tipo ' + str(m['tipo'])}: andou {m['mm']:.1f} mm, em E {m['onde'][0]} N {m['onde'][1]}"
+                  for m in sorted(sb["movidos"], key=lambda m: -m["mm"]) if m["mm"] >= 0.5]
+            L += [f"  - Omitido, conferir: {o['nome'] or o['classe'] + ' tipo ' + str(o['tipo'])}, junto de {o['junto_de']}, em E {o['onde'][0]} N {o['onde'][1]}"
+                  for o in sb["omitidos"]]
+            L += [f"- Nomes de rio dentro da água: {', '.join(nomes['rios_na_agua']) or 'nenhum'}"]
+            if nomes["rios_sem_espaco"]:
+                L += [f"- Braços estreitos demais para o nome dentro da água: {', '.join(nomes['rios_sem_espaco'])}"]
             L += [f"- Repetições do nome da mesma feição eliminadas: {nomes['repetidos']}",
                   f"- Números da grade movidos sobre a própria linha: {g['movidos']}; edificações genéricas escondidas embaixo deles: "
                   f"{g['genericas_escondidas']}; números que ainda tocam um símbolo: {g['tocam_simbolo']}"]
