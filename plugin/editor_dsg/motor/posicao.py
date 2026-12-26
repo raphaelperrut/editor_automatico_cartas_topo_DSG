@@ -73,7 +73,9 @@ def candidatas(caixa, w, h, alcance=48):
             out.append((cx + dx - w / 2, y1 + f, f, "B", abs(d)))
     for dx in (0, -0.25, 0.25):
         for dy in (0, -1, 1, -2, 2):
-            out.append((cx + dx * w - w / 2, cy + dy * h - h / 2, 0, "C", (abs(dx) + abs(dy)) / 2))
+            # subir ou descer o nome centrado serve a feição grande; em símbolo pequeno isso o jogaria além do alcance
+            if abs(dy) * h - h / 2 - (y1 - y0) / 2 <= alcance:
+                out.append((cx + dx * w - w / 2, cy + dy * h - h / 2, 0, "C", (abs(dx) + abs(dy)) / 2))
     return out
 
 

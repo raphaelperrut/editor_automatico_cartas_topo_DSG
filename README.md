@@ -2,7 +2,7 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.4.3.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.5.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e a 0.4.3 também não.
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e a 0.5.0 também não rodou.
 - Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
@@ -105,22 +105,69 @@ A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas
 | `<INOM>.gpkg` | Vetores já editados, com nomes e símbolos nos atributos oficiais de edição |
 | `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
 | `<INOM>_nomes.json` | Posição de cada nome |
+| `<INOM>_folha.json` | Nome e rodapé da carta, usados no redesenho |
+| `<INOM>_correcoes.json` | Correções pedidas ao agente, se houver |
 
 O nome do GeoTIFF e do PDF segue o padrão do BDGEx, como `SCN_Carta_Topografica_Matricial-PALMAS-S-SC-22-Z-B-III-3-NE-25.000.tif`: nome da carta em maiúsculas e sem espaços, INOM e escala.
+
+## Corrigir cartas reprovadas
+
+O plugin edita o lote e você revisa. Nas cartas reprovadas, o agente de IA corrige só o que você apontar e gera ele mesmo o novo TIFF e o novo PDF, sem voltar ao plugin. As aprovadas não são tocadas. Exemplo de pedido:
+
+> Na 1644-1, tire o nome do Ecoponto Luzimangues e apague a seta de corrente do norte. Na 1644, falta o nome Jardim Aeroporto.
+
+1. O agente acha a feição no GeoPackage da carta, pelo nome ou pelo lugar, e grava a correção. Se uma da lista não puder ser feita, nenhuma é gravada e ele diz por quê.
+2. Redesenha a carta com o mesmo nome e o mesmo rodapé.
+3. Mostra antes e depois de cada correção e lista qualquer outro ponto da carta que tenha mudado.
+
+O nome de rio que acompanha a curva é posicionado pelo QGIS na hora de desenhar. Por isso, um ou outro pode andar alguns milímetros no primeiro redesenho; quando isso acontece, o lugar aparece nessa lista.
+
+| Corrige | Não corrige: mude no vetor e edite de novo |
+|---|---|
+| Posição, texto, abreviação e tamanho do nome | Rua, rio ou edificação que falta |
+| Nome que falta ou que sobra | Classe errada |
+| Símbolo que sobra, escondido, com ângulo errado ou fora de lugar (até 0,28 mm) | Nome errado no cadastro |
+| Setas de corrente, nome da carta e rodapé | Simbologia da norma |
+
+As correções ficam em `<INOM>_correcoes.json`, ao lado da carta, e são reaplicadas se ela for editada de novo a partir dos vetores. A que não achar mais a feição aparece como aviso. Para começar do zero, desmarque **Reaplicar as correções guardadas** ou use `--sem-correcoes`. Cada correção pode ser desfeita pelo número.
+
+Carta feita antes da 0.5.0 não tem os dados do rodapé guardados: no primeiro redesenho, informe o JSON da folha.
+
+### Ligar o agente ao editor
+
+**Servidor MCP do editor (indicado).** Vem dentro do plugin, funciona com o QGIS fechado e serve a qualquer programa de IA que aceite MCP local. Não abre porta de rede e só alcança as pastas indicadas em `--pasta`, que pode ser repetida. Configuração no Windows, trocando os caminhos pelos seus:
+
+```json
+{
+  "mcpServers": {
+    "editor-cartas-dsg": {
+      "command": "C:\\Program Files\\QGIS 4.2.3\\bin\\python-qgis.bat",
+      "args": [
+        "C:\\Users\\SEU_USUARIO\\AppData\\Roaming\\QGIS\\QGIS4\\profiles\\default\\python\\plugins\\editor_dsg\\servidor_mcp.py",
+        "--pasta", "E:\\cartas"
+      ]
+    }
+  }
+}
+```
+
+**Outros caminhos.** Com o QGIS aberto e um plugin MCP que execute Python, as mesmas funções estão em `from editor_dsg import agente`. Por comando, com o Python do QGIS: `agente.py corrigir @pedido.json`.
+
+O servidor foi testado em Linux e ainda não foi ligado a um programa de IA no Windows.
 
 ## Ajustar à mão
 
 1. Abra o `.gpkg` da pasta de saída no QGIS.
 2. Corrija os nomes nos campos `texto_edicao`, `label_x`, `label_y` e `visivel`.
-3. Rode de novo com a mesma pasta de saída e a opção **Só redesenhar**, ou `--redesenhar` no comando.
+3. Rode de novo com a mesma pasta de saída e a opção **Só redesenhar**, ou `--redesenhar` no comando. O nome da carta e o rodapé são mantidos, a menos que você digite outros.
 
-**Atenção:** sem essa opção, a edição é refeita do zero e os ajustes se perdem.
+**Atenção:** sem essa opção, a edição é refeita do zero e os ajustes feitos à mão se perdem. Só as correções feitas pelo agente são reaplicadas.
 
 Correção que se repete em várias folhas deve virar regra em [`regras_rotulo.json`](plugin/editor_dsg/motor/regras_rotulo.json), que guarda abreviações, siglas e tipos que ficam sem nome. As siglas de órgãos foram aprendidas no Tocantins e precisam de ajuste em outros estados.
 
 ## Agente de IA
 
-O agente prepara os dados da folha, roda o motor, confere a carta e o relatório, corrige e lista o que ainda pede olho humano. Baixe `agente_editor-cartas-dsg.zip` na [versão mais recente](https://github.com/raphaelperrut/editor_automatico_cartas_topo_DSG/releases/latest); ele reúne as instruções e o motor. Depois:
+O agente prepara os dados da folha, roda o motor, confere a carta e o relatório, [corrige as cartas reprovadas](#corrigir-cartas-reprovadas) e lista o que ainda pede olho humano. Baixe `agente_editor-cartas-dsg.zip` na [versão mais recente](https://github.com/raphaelperrut/editor_automatico_cartas_topo_DSG/releases/latest); ele reúne as instruções e o motor. Depois:
 
 - **Claude:** envie o zip em Configurações, na parte de habilidades (skills).
 - **Codex ou outro agente:** descompacte o zip e peça para seguir o `SKILL.md`.
@@ -155,14 +202,15 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Cart
 | `--municipio`, `--uf` | Lugar que pode sair dos nomes | achado pela posição |
 | `--so-tif`, `--so-pdf` | Gera só um dos formatos | gera os dois |
 | `--redesenhar` | Usa o GeoPackage já editado da pasta de saída | desligado |
+| `--sem-correcoes` | Edita do zero, sem reaplicar as correções guardadas | desligado |
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.4.3:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.5.0:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| MI 1644-1-SO | 97,0% | 121 | 102 (84%) | 91 (89%) |
+| MI 1644-1-SO | 97,0% | 121 | 101 (83%) | 90 (89%) |
 | MI 1644-3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
 | MI 1644-3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
@@ -186,7 +234,9 @@ Rode `python empacotar.py` na raiz do repositório. No Windows, use o OSGeo4W Sh
 
 ```
 plugin/editor_dsg/          plugin do QGIS e linha de comando
-  motor/                    conversão, edição, nomes, montagem e regras
+  motor/                    conversão, edição, nomes, correções, montagem e regras
+  agente.py                 funções que o agente usa para corrigir cartas
+  servidor_mcp.py           servidor MCP local com essas funções
   exemplos/                 modelo do JSON da folha
   terceiros/                Ferramentas de Edição, DSGTools, modelagens, fontes
 agente/editor-cartas-dsg/   instruções do agente e rodar.bat
