@@ -61,6 +61,8 @@ As correções ficam em `<INOM>_correcoes.json` e são reaplicadas se a carta fo
 - Uma feição, um nome: se a junção de folhas repetir o nome de ponte, pista, praia ou ilha, deixe só um. Nome de cidade e distrito nunca fica de fora.
 - Se o motor avisar que trocou a letra e houver nomes encostados, confira a instalação da Noto Sans no computador.
 - Não ponha de volta um nome omitido por falta de lugar se ele for cobrir outro nome, edificação ou rio. A distância máxima entre nome e feição está em `editor_dsg/motor/limites.json` (4 mm em 1:25.000, 3 mm em 1:50.000, 2,5 mm em 1:100.000). São valores do editor: a ET-RDG não fixa esse limite.
+- Nome de afluente fica no braço dele, nunca no lago do rio principal. Se vir um fora do lugar, use `mover_nome` com `para` dentro do braço; se o braço for estreito demais, `ocultar_nome`, desde que o nome apareça rio acima.
+- Símbolo não fica sobre símbolo. O relatório lista os deslocados (até 1,5 mm, em `editor_dsg/motor/limites.json`) e os omitidos: conte os omitidos à pessoa.
 - Seta de corrente só junto à borda, do lado de dentro. Nome de ponte ao lado do símbolo, nunca em cima.
 - Correção que se repete em várias folhas vira regra em `editor_dsg/motor/regras_rotulo.json`, não ajuste à mão.
 - Se mudar regras ou pesos, compare com cartas finais que não foram usadas no ajuste antes de dizer que melhorou.

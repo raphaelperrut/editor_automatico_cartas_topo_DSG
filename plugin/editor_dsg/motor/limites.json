@@ -1,9 +1,10 @@
 {
- "_leia": "Medidas em mm na carta. A ET-RDG não fixa deslocamento máximo por escala (só 0,5 mm de folga ideal e 0,2 mm entre símbolos). Os valores de nome_max_mm e simbolo_max_mm foram adotados para este editor e podem ser trocados aqui.",
+ "_leia": "Medidas em mm na carta. A ET-RDG não fixa deslocamento máximo por escala (só 0,5 mm de folga ideal e 0,2 mm entre símbolos). simbolo_sobreposto_max_mm é quanto um símbolo pode andar só para não ficar sobre outro. Os valores de nome_max_mm e simbolo_max_mm foram adotados para este editor e podem ser trocados aqui.",
  "25": {"nome_max_mm": 4.0, "simbolo_max_mm": 0.28},
  "50": {"nome_max_mm": 3.0, "simbolo_max_mm": 0.28},
  "100": {"nome_max_mm": 2.5, "simbolo_max_mm": 0.28},
  "250": {"nome_max_mm": 2.0, "simbolo_max_mm": 0.28},
+ "simbolo_sobreposto_max_mm": 1.5,
  "folga_ideal_mm": 0.5,
  "tracos_sob_nome_max": 0.13,
  "corrego_repete_mm": 200,

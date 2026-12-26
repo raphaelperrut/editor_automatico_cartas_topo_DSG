@@ -12,6 +12,8 @@
 | Escolha dos nomes | Regressão logística estima se o nome iria para a carta, pelo tipo da feição, pelo tamanho do nome e pela vizinhança | `motor/pesos_selecao.json` |
 | Posição dos nomes | Gera posições em volta de cada feição e dá nota pelo que fica embaixo do texto (edificação, via, água, curva), pela distância e pelo lado. Descarta as posições que cobrem símbolo, rio ou linha de energia, lidos do desenho da própria carta, e as que passam da distância máxima. Nome sem posição livre é omitido e listado | `motor/posicao.py`, `motor/rotular.py`, `motor/obstaculos.py`, `motor/pesos_posicao.json`, `motor/limites.json` |
 | Números da quadrícula | Cada número no meio da folha corre até 11 mm sobre a própria linha, para o trecho com menos símbolos. A edificação genérica que sobrar embaixo recebe `visivel` = 2 e não é desenhada | `motor/grade.py` |
+| Símbolo sobre símbolo | Mede o desenho real de cada símbolo pontual. Quando dois se tocam, retira a edificação comum sem nome, a marca de torre e a repetição, e desloca o de menor importância até 1,5 mm, de preferência sem atravessar rua. Sem lugar, omite (`visivel` = 2) e lista no relatório | `motor/simbolos.py`, `motor/limites.json` |
+| Nome de rio | Separa o corpo do rio principal dos braços, pelo polígono com nome ou pela largura da água, e escreve o nome do afluente só no braço dele, entre as duas margens, com letra de 14 a 7 pontos | `motor/rotular.py` |
 | Nome único | Pedaços de ponte, pista, praia ou ilha com o mesmo nome, ou encostados em que um nome contém o outro, contam como uma feição. Fica o nome mais completo, no pedaço maior | `motor/rotular.py` |
 | Letra | Compara a largura com que o QGIS desenha cada estilo com a do arquivo da fonte. Se for outra, como acontecia no Windows, troca pela certa e avisa | `motor/letras.py` |
 | Pontes | O símbolo passa a ser um trecho da própria via, com a largura dela, e o corte ou aterro para onde a ponte começa. Em 1:50.000 e 1:100.000, a ponte curta tem pelo menos 1,5 mm | `motor/pontes.py` |
@@ -22,7 +24,7 @@ O diagrama de elevação da margem usa um modelo de elevação interpolado das c
 
 ## Limites de deslocamento
 
-A ET-RDG (EB80-N-72.006) manda deslocar para manter a leitura, evitar deslocar hidrografia, deixar 0,2 mm entre símbolos e pôr o nome a 0,5 mm da feição. Ela não traz um deslocamento máximo por escala. Os valores usados aqui, de 4,0 mm em 1:25.000, 3,0 mm em 1:50.000 e 2,5 mm em 1:100.000, são uma escolha deste projeto e ficam em `motor/limites.json`. Edificações, torres e pontos cotados não são deslocados.
+A ET-RDG (EB80-N-72.006) manda deslocar para manter a leitura, evitar deslocar hidrografia, deixar 0,2 mm entre símbolos e pôr o nome a 0,5 mm da feição. Ela não traz um deslocamento máximo por escala. Os valores usados aqui, de 4,0 mm em 1:25.000, 3,0 mm em 1:50.000 e 2,5 mm em 1:100.000, são uma escolha deste projeto e ficam em `motor/limites.json`. O limite de 1,5 mm para separar um símbolo de outro também é escolha do projeto: a norma manda separar, mas não diz até quanto. Pontos cotados não são deslocados.
 
 A seta de corrente fica só junto à borda da folha, do lado de dentro. A ET-RDG prevê também a repetição ao longo do rio, que não é feita, por decisão do projeto.
 
@@ -39,12 +41,12 @@ As abreviações saíram da comparação entre o nome no vetor e o texto impress
 
 ## Validação
 
-Medidas da versão 0.5.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+Medidas da versão 0.6.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
 
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
 | 1-SO | 97,0% | 121 | 101 (83%) | 90 (89%) |
-| 3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
+| 3-NE | 95,5% | 175 | 152 (87%) | 110 (72%) |
 | 3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
 - **Área com a mesma cor:** quadros de 1 mm de lado, dentro da moldura, cuja cor média difere menos de 10 unidades (Lab).
@@ -61,11 +63,11 @@ Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste 
 
 | Folha | Nomes colocados | Sem lugar livre | Omitidos pela seleção | Repetições eliminadas |
 |---|---|---|---|---|
-| MI 1644-1, 1:50.000 | 380 | 146 | 355 | 62 |
-| MI 1644-3, 1:50.000 | 256 | 119 | 77 | 15 |
-| MI 1644, metade oeste, 1:100.000 | 264 | 134 | 564 | 26 |
+| MI 1644-1, 1:50.000 | 379 | 146 | 356 | 62 |
+| MI 1644-3, 1:50.000 | 255 | 120 | 77 | 15 |
+| MI 1644, metade oeste, 1:100.000 | 266 | 132 | 563 | 26 |
 
-Vetores de entrada: generalizador 0.5.2 nas folhas 1:50.000 e 0.5.4 na 1:100.000. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo.
+Vetores de entrada: generalizador 0.6.0. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo, e o Ribeirão Taquaruçu Grande ficou sem nome, por falta de lugar.
 
 ## QGIS 4
 
