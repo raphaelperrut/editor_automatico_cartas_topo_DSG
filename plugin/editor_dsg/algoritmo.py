@@ -62,6 +62,7 @@ ESCALAS = (None, 25, 50, 100)
 class EditarCarta(QgsProcessingAlgorithm):
     ENTRADA, ZIP, NOME, DADOS, ESCALA, DPI, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
         "ENTRADA", "ZIP", "NOME", "DADOS", "ESCALA", "DPI", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
+    CORRECOES = "CORRECOES"
 
     def name(self):
         return "editar"
@@ -86,7 +87,9 @@ class EditarCarta(QgsProcessingAlgorithm):
                 "Dados da folha (opcional): arquivo JSON com nome, fases de produção e informações técnicas. "
                 "Há um modelo em exemplos/folha_modelo.json, na pasta do plugin.\n\n"
                 "Ajuste à mão: a pasta de saída recebe um GeoPackage com os nomes já posicionados nos atributos oficiais "
-                "de edição. Mova o que quiser no QGIS e rode de novo com a opção de redesenhar.\n\n"
+                "de edição. Mova o que quiser no QGIS e rode de novo com a opção de redesenhar; o nome e o rodapé da carta são mantidos.\n\n"
+                "Carta reprovada: um agente de IA pode corrigir só o que foi apontado e redesenhar a carta (veja o LEIA-ME). As correções ficam "
+                "guardadas ao lado da carta e voltam se ela for editada de novo.\n\n"
                 "Leva cerca de 1 a 2 minutos por folha e usa até 5 GB de memória. O resultado é um rascunho: revise antes de publicar.")
 
     def initAlgorithm(self, config=None):
@@ -114,6 +117,7 @@ class EditarCarta(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterBoolean(self.PDF, "Gerar PDF", defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.REDESENHAR, "Só redesenhar o GeoPackage já editado da pasta de saída",
                                                         defaultValue=False))
+        self.addParameter(QgsProcessingParameterBoolean(self.CORRECOES, "Reaplicar as correções guardadas desta carta, se houver", defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(self.CARREGAR, "Abrir a carta no projeto", defaultValue=True))
         self.addParameter(QgsProcessingParameterFolderDestination(self.SAIDA, "Pasta de saída"))
         self.addOutput(QgsProcessingOutputFile(self.RELATORIO, "Relatório"))
@@ -149,6 +153,7 @@ class EditarCarta(QgsProcessingAlgorithm):
         cmd += [] if sim(self.PDF) else ["--so-tif"]
         cmd += [] if sim(self.TIF) else ["--so-pdf"]
         cmd += ["--redesenhar"] if sim(self.REDESENHAR) else []
+        cmd += [] if sim(self.CORRECOES) else ["--sem-correcoes"]
         extra = {"creationflags": 0x08000000} if os.name == "nt" else {}  # sem janela preta no Windows
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 text=True, encoding="utf-8", errors="replace", env=ambiente_do_qgis(), **extra)

@@ -264,6 +264,7 @@ def main():
     p.add_argument("--so-pdf", action="store_true")
     p.add_argument("--so-tif", action="store_true")
     p.add_argument("--redesenhar", action="store_true", help="usa o GeoPackage já editado que está na pasta de saída")
+    p.add_argument("--sem-correcoes", action="store_true", help="edita do zero, sem reaplicar as correções guardadas ao lado da carta")
     a = p.parse_args()
     if a.so_pdf and a.so_tif:
         p.error("use só um entre --so-pdf e --so-tif")
@@ -286,9 +287,16 @@ def main():
     if inom != calculado:
         print(f"AVISO: os vetores estão na folha {calculado}, mas foi pedida a {inom}", flush=True)
     dados["inom"] = inom
+    guardada = os.path.join(os.path.abspath(a.saida), inom + "_folha.json")
+    if a.redesenhar and not a.dados and os.path.exists(guardada):  # nome e rodapé da edição; o que foi digitado agora vale mais
+        dados.update(json.load(open(guardada, encoding="utf-8")))
+        dados["info_tecnica"], dados["info_no_padrao"] = juntar_info(dados.get("info_tecnica"), vars(a))
     dados["fases"] = juntar_fases(dados.get("fases"), a.fase)
     if sum(len(f["executantes"]) for f in dados["fases"]) > 8:
         print("AVISO: a tabela de fases da produção tem mais de 8 linhas e pode encostar na tabela de baixo", flush=True)
+    # o que foi informado fica guardado ao lado da carta, para o redesenho sair com o mesmo rodapé
+    ficha = {**dados, "info_tecnica": {k: v for k, v in dados["info_tecnica"].items() if k not in dados["info_no_padrao"]}}
+    ficha.pop("info_no_padrao")
     mun, uf = a.municipio or dados.get("municipio"), a.uf or dados.get("uf")
     if not mun:
         mun, uf_achada = municipio_do_ponto(lon, lat)
@@ -307,8 +315,8 @@ def main():
 
     # sem nome informado, a carta leva o MI (1644-1), e não o INOM (SC-22-Z-B-III-1)
     nome_json = dados.get("nome")
-    dados["nome"] = a.nome or (nome_json if nome_json not in (None, "", "Nome da carta", inom) else None) or \
-        str(GridFactory().get_MI_MIR_from_inom(inom) or inom)
+    mi = str(GridFactory().get_MI_MIR_from_inom(inom) or inom)
+    dados["nome"] = a.nome or (nome_json if nome_json not in (None, "", "Nome da carta", inom) else None) or mi
     escala = int(GridFactory().getScale(inom))
     carta = os.path.join(os.path.abspath(a.saida), nome_bdgex(dados["nome"], inom, escala))
     conferir_saidas([carta + ".tif"] * (not a.so_pdf) + [carta + ".pdf"] * (not a.so_tif))
@@ -332,6 +340,10 @@ def main():
             raise SystemExit("ERRO: nenhuma feição EDGV 3.0 reconhecida; confira se a entrada é a dos vetores da folha")
         etapa(10, "aplicando os algoritmos oficiais de edição")
         _, passos = preparar.executar(gpkg, inom, epsg, escala, lambda t: print(t, flush=True))
+    guardadas = base + "_correcoes.json"
+    if not a.redesenhar and os.path.exists(guardadas) and a.sem_correcoes:
+        os.replace(guardadas, base + "_correcoes_anteriores.json")
+        guardadas = ""
     etapa(35, "montando a folha")
     comp = montar.montar(gpkg, dados, TERCEIROS, temp)
     if not a.redesenhar:
@@ -339,13 +351,22 @@ def main():
         banco = preparar.Banco(gpkg)
         nomes = rotular.rotular(comp, banco, preparar.moldura_da_folha(inom, epsg)[3], temp, mun, uf, escala,
                                 lambda t: print(t, flush=True))
+        if guardadas and os.path.exists(guardadas):
+            banco = None
+            reaplicar(gpkg, escala, comp)
     etapa(70, "desenhando a carta")
     saidas = montar.exportar(comp, carta, a.dpi, pdf=not a.so_tif, tif=not a.so_pdf)
     fechar(gpkg)
+    with open(base + "_folha.json", "w", encoding="utf-8") as arq:
+        json.dump({**ficha, "nome": dados["nome"], "mi": mi, "municipio": mun, "uf": uf, "dpi": a.dpi, "arquivo": os.path.basename(carta)},
+                  arq, ensure_ascii=False, indent=1, default=str)
     if nomes:
         with open(base + "_nomes.json", "w", encoding="utf-8") as arq:
             json.dump(nomes, arq, ensure_ascii=False, indent=1, default=float)
-    relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio)
+    if a.redesenhar:
+        anotar_redesenho(base, dados, saidas, a.dpi, time.time() - inicio)
+    else:
+        relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio)
     falhas = [s["passo"] for s in passos if not s["ok"]]
     etapa(100, f"pronto em {time.time() - inicio:.0f} s" + (f"; passos com falha: {', '.join(falhas)}" if falhas else ""))
     print("RELATORIO:", base + "_relatorio.md", flush=True)
@@ -356,6 +377,38 @@ def main():
     shutil.rmtree(temp, ignore_errors=True)
     sys.stdout.flush()
     os._exit(0)  # o encerramento do QGIS sem interface pode travar depois de tudo gravado
+
+
+def reaplicar(gpkg, escala, comp):
+    """Repete as correções que a pessoa já tinha pedido nesta carta."""
+    import correcoes
+
+    c = correcoes.Carta(gpkg, escala, gravar=True)
+    try:
+        feitas, perdidas, conferir = c.reaplicar()
+    finally:
+        c.fechar()
+    print(f"  ok   correções guardadas: {feitas} reaplicadas", flush=True)
+    for p in perdidas:
+        print(f"AVISO: correções guardadas: a de número {p['id']} ({p['acao']}, {p['alvo']['nome'] or p['alvo']['classe']}) não achou mais a "
+              "feição e não foi reaplicada", flush=True)
+    for p in conferir:
+        print(f"AVISO: correções guardadas: a de número {p['id']} ({p['alvo']['nome']}) agora encosta em outro nome; confira", flush=True)
+    for cam in comp._obra.camadas_carta:
+        cam.reload()
+
+
+def anotar_redesenho(base, dados, saidas, dpi, s):
+    """O relatório da edição continua valendo; o redesenho só acrescenta as correções."""
+    arq, marca = base + "_relatorio.md", "\n## Correções e redesenho\n"
+    antigo = open(arq, encoding="utf-8").read().split(marca)[0] if os.path.exists(arq) else f"# {dados['inom']} - {dados['nome']}\n"
+    L = [f"Redesenhada em {time.strftime('%d/%m/%Y %H:%M')}, em {s:.0f} s, a {dpi} dpi. Arquivos: "
+         + ", ".join(os.path.basename(v) for v in saidas.values()) + ".", ""]
+    if os.path.exists(base + "_correcoes.json"):
+        for c in json.load(open(base + "_correcoes.json", encoding="utf-8"))["correcoes"]:
+            quem = c["alvo"]["nome"] or c["alvo"]["texto"] or f"{c['alvo']['classe']} {c['alvo']['fid']}"
+            L.append(f"- {c['id']}. {c['acao'].replace('_', ' ')}: {quem}" + (f" (pedido: {c['pedido']})" if c.get("pedido") else ""))
+    open(arq, "w", encoding="utf-8").write(antigo.rstrip("\n") + "\n" + marca + "\n" + "\n".join(L) + "\n")
 
 
 def fechar(gpkg):

@@ -15,6 +15,7 @@
 | Nome único | Pedaços de ponte, pista, praia ou ilha com o mesmo nome, ou encostados em que um nome contém o outro, contam como uma feição. Fica o nome mais completo, no pedaço maior | `motor/rotular.py` |
 | Letra | Compara a largura com que o QGIS desenha cada estilo com a do arquivo da fonte. Se for outra, como acontecia no Windows, troca pela certa e avisa | `motor/letras.py` |
 | Pontes | O símbolo passa a ser um trecho da própria via, com a largura dela, e o corte ou aterro para onde a ponte começa. Em 1:50.000 e 1:100.000, a ponte curta tem pelo menos 1,5 mm | `motor/pontes.py` |
+| Correção dirigida | Muda só o que foi pedido em uma carta já editada, direto no GeoPackage, e guarda o valor de antes e o de depois. Se uma correção da lista falhar, nenhuma é gravada. Depois do redesenho, compara a imagem nova com a anterior e lista o que mudou fora dos pontos corrigidos | `motor/correcoes.py`, `agente.py`, `servidor_mcp.py` |
 | Montagem e desenho | Aplica os estilos e a folha modelo oficiais. O texto recorta as linhas de baixo com um contorno de 0,2 mm | `motor/montar.py` |
 
 O diagrama de elevação da margem usa um modelo de elevação interpolado das curvas e dos pontos cotados da própria folha.
@@ -24,6 +25,8 @@ O diagrama de elevação da margem usa um modelo de elevação interpolado das c
 A ET-RDG (EB80-N-72.006) manda deslocar para manter a leitura, evitar deslocar hidrografia, deixar 0,2 mm entre símbolos e pôr o nome a 0,5 mm da feição. Ela não traz um deslocamento máximo por escala. Os valores usados aqui, de 4,0 mm em 1:25.000, 3,0 mm em 1:50.000 e 2,5 mm em 1:100.000, são uma escolha deste projeto e ficam em `motor/limites.json`. Edificações, torres e pontos cotados não são deslocados.
 
 A seta de corrente fica só junto à borda da folha, do lado de dentro. A ET-RDG prevê também a repetição ao longo do rio, que não é feita, por decisão do projeto.
+
+Até a 0.4.3, parte dos nomes de duas e três linhas ficava a 6 ou 10 mm do símbolo, além desses limites. A 0.5.0 corrigiu o defeito, e por isso alguns nomes a mais ficam sem lugar.
 
 ## Treino
 
@@ -36,11 +39,11 @@ As abreviações saíram da comparação entre o nome no vetor e o texto impress
 
 ## Validação
 
-Medidas da versão 0.4.3. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+Medidas da versão 0.5.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
 
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
-| 1-SO | 97,0% | 121 | 102 (84%) | 91 (89%) |
+| 1-SO | 97,0% | 121 | 101 (83%) | 90 (89%) |
 | 3-NE | 95,5% | 175 | 153 (87%) | 110 (72%) |
 | 3-SO | 99,2% | 11 | 11 (100%) | 11 (100%) |
 
@@ -58,9 +61,9 @@ Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste 
 
 | Folha | Nomes colocados | Sem lugar livre | Omitidos pela seleção | Repetições eliminadas |
 |---|---|---|---|---|
-| MI 1644-1, 1:50.000 | 392 | 131 | 355 | 62 |
-| MI 1644-3, 1:50.000 | 260 | 115 | 77 | 15 |
-| MI 1644, metade oeste, 1:100.000 | 285 | 95 | 564 | 26 |
+| MI 1644-1, 1:50.000 | 380 | 146 | 355 | 62 |
+| MI 1644-3, 1:50.000 | 256 | 119 | 77 | 15 |
+| MI 1644, metade oeste, 1:100.000 | 264 | 134 | 564 | 26 |
 
 Vetores de entrada: generalizador 0.5.2 nas folhas 1:50.000 e 0.5.4 na 1:100.000. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo.
 
