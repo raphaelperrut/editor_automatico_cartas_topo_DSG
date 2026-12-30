@@ -7,7 +7,8 @@ import sys
 import threading
 
 from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingException, QgsProcessingOutputFile, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
-                       QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterString,
+                       QgsProcessingParameterFile, QgsProcessingParameterFolderDestination, QgsProcessingParameterNumber,
+                       QgsProcessingParameterString,
                        QgsProject, QgsProjUtils, QgsRasterLayer)
 
 from . import padroes
@@ -62,7 +63,7 @@ ESCALAS = (None, 25, 50, 100)
 class EditarCarta(QgsProcessingAlgorithm):
     ENTRADA, ZIP, NOME, DADOS, ESCALA, DPI, TIF, PDF, REDESENHAR, CARREGAR, SAIDA, RELATORIO = (
         "ENTRADA", "ZIP", "NOME", "DADOS", "ESCALA", "DPI", "TIF", "PDF", "REDESENHAR", "CARREGAR", "SAIDA", "RELATORIO")
-    CORRECOES = "CORRECOES"
+    CORRECOES, APROVADA, EQUIDISTANCIA = "CORRECOES", "APROVADA", "EQUIDISTANCIA"
 
     def name(self):
         return "editar"
@@ -90,6 +91,9 @@ class EditarCarta(QgsProcessingAlgorithm):
                 "de edição. Mova o que quiser no QGIS e rode de novo com a opção de redesenhar; o nome e o rodapé da carta são mantidos.\n\n"
                 "Carta reprovada: um agente de IA pode corrigir só o que foi apontado e redesenhar a carta (veja o LEIA-ME). As correções ficam "
                 "guardadas ao lado da carta e voltam se ela for editada de novo.\n\n"
+                "Rascunho e versão final: toda carta sai com a marca RASCUNHO na margem direita. Depois de revisar e aprovar, rode de novo na "
+                "mesma pasta com 'Só redesenhar' e 'Carta revisada e aprovada': a edição é a mesma e a marca sai. Quem corrigir a carta depois "
+                "disso volta a receber um rascunho.\n\n"
                 "Leva cerca de 1 a 2 minutos por folha e usa até 5 GB de memória. O resultado é um rascunho: revise antes de publicar.")
 
     def initAlgorithm(self, config=None):
@@ -108,6 +112,8 @@ class EditarCarta(QgsProcessingAlgorithm):
             data = chave in padroes.FORMATO_DATA
             self.addParameter(QgsProcessingParameterString(campo, f"Informações técnicas: {titulo}",
                                                            defaultValue=None if data else padroes.padrao(chave), optional=True))
+        self.addParameter(QgsProcessingParameterNumber(self.EQUIDISTANCIA, "Informações técnicas: equidistância das curvas, em metros "
+                                                       "(vazio = a da escala, conferida com os vetores)", optional=True, minValue=1))
         self.addParameter(QgsProcessingParameterFile(self.DADOS, "Dados da folha em JSON (opcional; os campos acima valem mais)", extension="json", optional=True))
         self.addParameter(QgsProcessingParameterEnum(self.ESCALA, "Escala da carta", [
             "Automática (pelos vetores)" if e is None else f"1:{e}.000" for e in ESCALAS], defaultValue=0))
@@ -118,6 +124,8 @@ class EditarCarta(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterBoolean(self.REDESENHAR, "Só redesenhar o GeoPackage já editado da pasta de saída",
                                                         defaultValue=False))
         self.addParameter(QgsProcessingParameterBoolean(self.CORRECOES, "Reaplicar as correções guardadas desta carta, se houver", defaultValue=True))
+        self.addParameter(QgsProcessingParameterBoolean(self.APROVADA, "Carta revisada e aprovada: gerar a versão final, sem a marca de rascunho "
+                                                        "(só junto com a opção de redesenhar)", defaultValue=False))
         self.addParameter(QgsProcessingParameterBoolean(self.CARREGAR, "Abrir a carta no projeto", defaultValue=True))
         self.addParameter(QgsProcessingParameterFolderDestination(self.SAIDA, "Pasta de saída"))
         self.addOutput(QgsProcessingOutputFile(self.RELATORIO, "Relatório"))
@@ -134,6 +142,9 @@ class EditarCarta(QgsProcessingAlgorithm):
             raise QgsProcessingException("Informe a pasta dos vetores, o .zip ou o .gpkg da folha.")
         if not sim(self.TIF) and not sim(self.PDF):
             raise QgsProcessingException("Escolha ao menos um formato: GeoTIFF ou PDF.")
+        if sim(self.APROVADA) and not sim(self.REDESENHAR):
+            raise QgsProcessingException("A versão final, sem a marca de rascunho, só sai de uma carta já editada e revisada. Marque também "
+                                         "'Só redesenhar' ou desmarque 'Carta revisada e aprovada'.")
         saida = txt(self.SAIDA)
         cmd = [python_do_qgis(), "-u", "-X", "utf8", "-W", "ignore", os.path.join(os.path.dirname(__file__), "editar_carta.py"), entrada, saida]
         for opcao, valor in (("--nome", txt(self.NOME)), ("--dados", txt(self.DADOS))):
@@ -153,6 +164,9 @@ class EditarCarta(QgsProcessingAlgorithm):
         cmd += [] if sim(self.PDF) else ["--so-tif"]
         cmd += [] if sim(self.TIF) else ["--so-pdf"]
         cmd += ["--redesenhar"] if sim(self.REDESENHAR) else []
+        cmd += ["--aprovada"] if sim(self.APROVADA) else []
+        if parameters.get(self.EQUIDISTANCIA) not in (None, ""):
+            cmd += ["--equidistancia", str(self.parameterAsInt(parameters, self.EQUIDISTANCIA, context))]
         cmd += [] if sim(self.CORRECOES) else ["--sem-correcoes"]
         extra = {"creationflags": 0x08000000} if os.name == "nt" else {}  # sem janela preta no Windows
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

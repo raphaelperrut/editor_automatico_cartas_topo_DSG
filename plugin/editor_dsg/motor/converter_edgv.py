@@ -12,6 +12,7 @@ import uuid
 
 from osgeo import ogr, osr
 
+import obras_ponto
 from fontes import camadas as ler_camadas
 
 ogr.UseExceptions()
@@ -71,7 +72,7 @@ def ler_ddl(terceiros):
     return tabelas
 
 
-def converter(entrada, saida_gpkg, epsg, terceiros):
+def converter(entrada, saida_gpkg, epsg, terceiros, escala=25):
     FC = _conversor(terceiros)
     base = os.path.join(terceiros, "modelagens", "conversao_modelagens", "arquivos_mapeamento")
     etapas = [
@@ -99,6 +100,7 @@ def converter(entrada, saida_gpkg, epsg, terceiros):
             lyr.CreateField(ogr.FieldDefn(c, tipos[t]))
         camadas[nome] = (lyr, cols)
     rel = {"lidas": 0, "gravadas": 0, "sem_classe": {}, "por_classe": {}}
+    pendentes = []  # obras em ponto: esperam as vias, que podem vir depois na entrada
     for classe, lo, _ in ler_camadas(entrada):
         if classe.lower() == "aux_moldura_a":  # enquadramento gravado pelo generalizador
             continue
@@ -113,15 +115,18 @@ def converter(entrada, saida_gpkg, epsg, terceiros):
                 ogr.GT_Flatten(g.GetGeometryType())]
             d = {c: f.GetField(c) for c in campos}
             bruto = {c.upper(): v for c, v in d.items()}
-            d["feature_type"] = classe
+            em_ponto = obras_ponto.PONTOS.get(classe)
+            d["feature_type"] = classe[:-2] + "_L" if em_ponto else classe
             for k, etapa in enumerate(etapas):
-                fd = etapa.build_feature_dict({a: b for a, b in d.items() if a != "$GEOM_TYPE"}, tg)
+                fd = etapa.build_feature_dict({a: b for a, b in d.items() if a != "$GEOM_TYPE"}, "LINESTRING" if em_ponto else tg)
                 d = etapa.convert_feature(fd)
                 if d.get("CLASS_NOT_FOUND"):
                     break
                 for lixo in ("feature_type_original", "feature_type_sem_schema", "feature_type_sem_afixo", "AGGREGATE_GEOM"):
                     d.pop(lixo, None)
-            nome = d["feature_type"].split(".")[-1]
+            nome = em_ponto or d["feature_type"].split(".")[-1]
+            obra = nome in obras_ponto.LINHAS
+            nome = obras_ponto.LINHAS.get(nome, nome)
             if d.get("CLASS_NOT_FOUND") or nome not in camadas:
                 rel["sem_classe"][f"{classe} -> {nome}"] = rel["sem_classe"].get(f"{classe} -> {nome}", 0) + 1
                 continue
@@ -152,11 +157,20 @@ def converter(entrada, saida_gpkg, epsg, terceiros):
             g = g.Clone()
             g.FlattenTo2D()
             g.Transform(tr)
+            if obra:
+                c = g.Centroid()
+                pendentes.append((classe, nome, nf, c.GetX(), c.GetY()))
+                continue
             nf.SetGeometry(ogr.ForceTo(g, GEOM[tg]))
             lyr.CreateFeature(nf)
             rel["gravadas"] += 1
             rel["por_classe"].setdefault(f"{classe} -> {nome}", 0)
             rel["por_classe"][f"{classe} -> {nome}"] += 1
+    rel["obras_em_ponto"] = obras_ponto.linhas(pendentes, camadas, escala)
+    for classe, n in rel["obras_em_ponto"].get("desenhadas", {}).items():
+        rel["gravadas"] += n
+        rel["por_classe"][f"{classe} -> linha curta"] = n
+    pendentes = camadas = None
     ds.CommitTransaction()
     ds = None
     return rel

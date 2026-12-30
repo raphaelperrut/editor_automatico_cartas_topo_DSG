@@ -3,7 +3,7 @@
 
 As trocas saíram da comparação entre o nome nos vetores e o texto impresso nas
 folhas de treino (560 pares). O arquivo regras_rotulo.json pode ser editado:
-siglas de órgãos são próprias de cada estado e município.
+siglas de órgãos estaduais ficam em "siglas_por_uf" e só valem nas folhas daquele estado.
 """
 import json
 import os
@@ -11,7 +11,9 @@ import re
 
 REGRAS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "regras_rotulo.json"), encoding="utf-8"))
 _TROCAS = [(re.compile(a, re.I), b) for a, b in REGRAS["trocas"]]
-_SIGLAS = [(re.compile(r"^(?:" + a + r")$", re.I), b) for a, b in REGRAS["siglas"]]
+_compilar = lambda pares: [(re.compile(r"^(?:" + a + r")$", re.I), b) for a, b in pares]  # noqa: E731
+_SIGLAS = _compilar(REGRAS["siglas"])
+_SIGLAS_UF = {uf: _compilar(pares) for uf, pares in REGRAS["siglas_por_uf"].items()}
 _MIUDAS = {"de", "da", "do", "das", "dos", "e", "em", "à", "às", "a", "o", "as", "os", "ao", "aos", "na", "no", "nas", "nos", "para", "com", "por"}
 
 # ficam como vieram: "Deus é Amor", "Boa Vista ou Pedra Redonda"
@@ -56,7 +58,7 @@ def texto_da_carta(nome, tipo=None, classe="", municipio=None, uf=None):
     if lugares:
         curto = re.sub(rf"\s+(?:do Estado|do Munic[ií]pio)?\s*(?:d[aeo]|no)\s+(?:{lugares})$", "", base, flags=re.I) or base
         curto = re.sub(r"\s+do (Estado|Munic[ií]pio)$", "", curto, flags=re.I)
-    for exp, sigla in _SIGLAS:
+    for exp, sigla in _SIGLAS + _SIGLAS_UF.get(uf, []):
         for cand in (curto, base):
             if exp.match(cand):
                 return sigla

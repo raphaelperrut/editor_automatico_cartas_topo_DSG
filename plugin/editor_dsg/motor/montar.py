@@ -13,7 +13,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QT_VERSION
 
-EQUIDISTANCIA = {25: 10, 50: 20, 100: 40, 250: 100}
+import curvas
 
 
 def mde_das_curvas(gpkg, moldura, epsg, saida, passo=30):
@@ -63,7 +63,7 @@ def _controlador(dados, terceiros):
     dados.update({
         "mi": grade.get_MI_MIR_from_inom(inom), "hemisphere": inom[0], "timeZone": int(inom[3:5]), "scale": escala,
         "epsg": MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])),
-        "equidistancia": int(info.get("equidistancia_personalizada", EQUIDISTANCIA.get(int(escala), 0))),
+        "equidistancia": int(info.get("equidistancia_personalizada", curvas.PADRAO.get(int(escala), 0))),
         "exibirAuxiliar": int(info.get("exibir_curva_auxiliar", 0)),
         "productType": "topoMap", "productName": "Carta Topográfica", "productVersion": "1.4", "versionFolder": "1_4",
         "tipo_produto": "Carta Topográfica", "useLayerFilter": False,
@@ -154,6 +154,22 @@ def _cotas_sempre(camadas):
                 eixo.setAnchorType(QgsLabelLineSettings.AnchorType.Strict)
                 s.setLineSettings(eixo)
             novo.setSettings(s, p)
+        c.setLabeling(novo)
+
+
+def _populacao_suposta(camadas):
+    """Nome de cidade sem população no vetor: a letra é escolhida por um valor suposto, só no estilo (ver completar.POPULACAO)."""
+    from qgis.core import QgsRuleBasedLabeling
+
+    from completar import POPULACAO
+
+    for c in camadas:
+        if c.name() != "llp_localidade_p" or not isinstance(c.labeling(), QgsRuleBasedLabeling):
+            continue
+        novo = c.labeling().clone()
+        for regra in novo.rootRule().descendants():
+            if "populacao" in regra.filterExpression():
+                regra.setFilterExpression(regra.filterExpression().replace("populacao", POPULACAO))
         c.setLabeling(novo)
 
 
@@ -256,6 +272,7 @@ def montar(gpkg, dados, terceiros, pasta_trabalho, ajustar=None):
     _cortes(obra.camadas_carta)
     _cotas_sempre(obra.camadas_carta)
     _sem_mascaras(obra.camadas_carta)
+    _populacao_suposta(obra.camadas_carta)
     import letras
 
     for estilo, (fam, est, estica) in letras.acertar(obra.camadas_carta).items():
@@ -267,6 +284,37 @@ def montar(gpkg, dados, terceiros, pasta_trabalho, ajustar=None):
     comp._obra = obra  # mantém vivos os objetos referenciados pelo layout
     comp._dados = dados
     return comp
+
+
+def marcar_rascunho(comp):
+    """Carimbo no pé da margem direita, embaixo das tabelas e da nota. Fica fora do quadro da carta: o agente lê os
+    pixels do mapa para achar lugar livre e para comparar o antes e o depois."""
+    from qgis.core import QgsLayoutItemLabel, QgsLayoutPoint, QgsLayoutSize, QgsUnitTypes
+    from qgis.PyQt.QtCore import Qt
+    from qgis.PyQt.QtGui import QColor, QFont
+
+    folha = comp.pageCollection().page(0).pageSize()
+    vermelho = QColor(200, 0, 0)
+    # a tabela de informações técnicas cresce com os dados de terceiros; com muitos, só cabe a marca baixa
+    muitos = len(comp._dados.get("info_tecnica", {}).get("dados_terceiros") or []) > 4
+    itens = (("RASCUNHO. Não distribuir.", 14, 0.974, 0.014, False),) if muitos else (
+        ("RASCUNHO", 30, 0.951, 0.024, True), ("Edição automática, sem aprovação. Não distribuir.", 10, 0.9765, 0.011, False))
+    for texto, corpo, y, alt, quadro in itens:
+        r = QgsLayoutItemLabel(comp)
+        r.setText(texto)
+        letra = QFont("Noto Sans", corpo)
+        letra.setBold(True)
+        r.setFont(letra)
+        r.setFontColor(vermelho)
+        r.setHAlign(Qt.AlignmentFlag.AlignHCenter)
+        r.setVAlign(Qt.AlignmentFlag.AlignVCenter)
+        comp.addLayoutItem(r)
+        r.attemptMove(QgsLayoutPoint(folha.width() * 0.862, folha.height() * y, QgsUnitTypes.LayoutMillimeters))
+        r.attemptResize(QgsLayoutSize(folha.width() * 0.125, folha.height() * alt, QgsUnitTypes.LayoutMillimeters))
+        if quadro:
+            r.setFrameEnabled(True)
+            r.setFrameStrokeColor(vermelho)
+        r.setZValue(10000)
 
 
 FUNDO_OCULTO = ("edicao_grid_edicao_l", "elemnat_curva_nivel_l", "elemnat_trecho_drenagem_l", "infra_elemento_energia_l",

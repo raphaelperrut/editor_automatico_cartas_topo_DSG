@@ -2,7 +2,7 @@
 
 Transforma os vetores de uma folha 1:25.000, 1:50.000 ou 1:100.000 na carta editada, com simbologia, nomes, moldura e legenda segundo a ET-RDG, em GeoTIFF e PDF. Funciona como plugin do QGIS ou operado por um agente de IA. Nunca altera os dados de entrada.
 
-> **Protótipo, versão 0.6.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
+> **Protótipo, versão 0.7.0.** A carta gerada é um rascunho e precisa da revisão de um editor antes de virar produto. Este é um projeto em desenvolvimento, não um produto oficial da DSG.
 
 ## Como funciona
 
@@ -15,7 +15,7 @@ A IA não desenha nada: quem desenha é o motor, com regras que podem ser lidas 
 
 ## Requisitos
 
-- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e nem a 0.5.0 nem a 0.6.0 rodaram nele.
+- QGIS 4, ou QGIS 3.28 ou mais novo. Testado no 4.2.3 e no 3.34 em Linux. **No Windows,** a versão 0.4.1 rodou, mas com a letra errada em parte dos nomes; a correção feita na 0.4.2 ainda não foi confirmada nele, e nenhuma versão da 0.5.0 em diante rodou nele.
 - Vetores de uma folha na EDGV 3.0: pasta com os shapefiles, `.zip` do BDGEx ou a saída do [generalizador de cartas](https://github.com/raphaelperrut/generalizador_cartas_topo_DSG) (pasta ou `.gpkg`).
 - Cerca de 5 GB de memória livre por folha.
 
@@ -36,7 +36,8 @@ O Ferramentas de Edição, a parte necessária do DSGTools e as fontes já vêm 
 4. Preencha as fases da produção: Imageamento, Processamento Digital de Imagens, Aquisição Vetorial, Reambulação, Validação e Edição. Escreva executante e data, como em `1º CGEO;03/2024`, e separe vários executantes com `+`. Fase vazia sai como "Não informado".
 5. Confira as informações técnicas, que já vêm com o [texto padrão](#informações-técnicas), e troque o que for diferente.
 6. Em **Resolução de saída**, escolha 400 dpi (padrão), 300 ou 500.
-7. Leia o relatório na pasta de saída e revise a carta.
+7. Leia o relatório na pasta de saída e revise a carta, que sai com a marca RASCUNHO.
+8. Aprovada a carta, [gere a versão final](#rascunho-e-versão-final).
 
 A escala e o enquadramento (INOM) são calculados pelos vetores. Se a escala sair errada, escolha-a em **Escala da carta**.
 
@@ -52,8 +53,11 @@ Para rodar de novo na mesma pasta de saída, tire antes do projeto as camadas ge
 | PEC altimétrico | `--pec-altimetrico` | A |
 | Especificação técnica de representação | `--especificacao` | Norma da Especificação Técnica para Representação de Dados Geoespaciais versão 1.0 (EB80-N-72.006) |
 | Origem dos dados altimétricos | `--origem-altimetrica` | GLO-30 com correção do efeito do dossel vegetativo |
+| Equidistância das curvas | `--equidistancia` | a da escala (10, 20 ou 40 m), conferida com as curvas |
 
 **O editor não mede o PEC:** "A" é só o texto padrão. O relatório diz quais itens saíram no padrão; confirme cada um antes de publicar a carta.
+
+**Equidistância:** se as curvas dos vetores forem mais espaçadas que a da escala, a carta usa a que existe e avisa. Se você pedir uma que as curvas não permitem, o editor para e explica. Ela não muda no redesenho: para trocar, edite de novo a partir dos vetores.
 
 ### Arquivo JSON (opcional)
 
@@ -61,16 +65,48 @@ O datum vertical e os dados de terceiros não têm campo na tela e vão num arqu
 
 Sem o JSON, o datum vertical sai como "Não informado".
 
+## Rascunho e versão final
+
+Toda carta sai com a marca **RASCUNHO**, em vermelho, no pé da margem direita, fora do mapa. Depois de revisar:
+
+- **Com problema:** corrija, [com o agente](#corrigir-cartas-reprovadas) ou [à mão](#ajustar-à-mão), e redesenhe. Continua saindo como rascunho.
+- **Aprovada:** rode de novo com a mesma pasta de saída, marcando **Só redesenhar** e **Carta revisada e aprovada**, ou `--redesenhar --aprovada` no comando. A edição é a mesma e a marca sai.
+
+A aprovação não vale na primeira edição, porque a carta ainda não foi vista, e não fica guardada: carta corrigida depois volta a ser rascunho. O servidor MCP não oferece essa opção ao agente, porque aprovar cabe ao editor humano.
+
+## Avisos
+
+Durante a execução e no relatório, o editor destaca:
+
+- feição da entrada que não tem lugar na EDGV Topo 1.4 e ficou fora da carta, por classe e quantidade;
+- feição que sai em vermelho porque falta um atributo que decide o símbolo, com o atributo e a posição;
+- curvas de nível que não combinam com a equidistância;
+- obra em ponto cuja via não está nos vetores.
+
+Os dois primeiros se corrigem no vetor de origem. O relatório lista também os atributos que o editor preencheu por conta própria.
+
+## Pontes, bueiros e outras obras em ponto
+
+Na generalização, obras pequenas viram ponto, e a EDGV Topo 1.4 só as guarda como linha. Até a 0.6.0 elas não apareciam na carta. Agora cada uma vira uma linha curta, no mesmo lugar, encostada no eixo da via:
+
+| Obra | Como sai |
+|---|---|
+| Ponte, vau, aterro e corte | No rumo da via, com 1,5 mm na carta |
+| Bueiro | Atravessado na via, um pouco mais largo que ela |
+| Barragem | Sobre a via ou, fora dela, atravessada na drenagem |
+
+**O comprimento é o do símbolo, não o da obra,** e o GeoPackage traz essa observação. Obras iguais a menos de 1 mm viram uma só. O bueiro que ficaria embaixo do símbolo de ponte, vau ou barragem é omitido e contado no relatório. O vau não tem símbolo no estilo oficial e aparece pelo texto "Vau".
+
 ## Nomes e símbolos
 
 - Um nome não cobre outro nome, edificação, símbolo, linha de energia nem água. A exceção é o nome do que está na água, como o próprio rio, ponte, praia e ilha.
 - Cruzar a grade, uma via ou um limite é evitado, mas aceito quando não há lugar melhor.
 - O número de um ponto cotado nunca é omitido: sem lugar livre, fica no ponto menos ruim e pede ajuste.
-- Nenhum símbolo pontual fica sobre outro. A edificação comum sem nome, a marca de torre e o símbolo repetido são retirados; os demais andam até 1,5 mm na carta. Sem lugar, o símbolo é omitido e o relatório diz qual foi. O que sai do desenho continua no GeoPackage.
+- Nenhum símbolo pontual fica sobre outro, nem sobre o de ponte, bueiro ou barragem. A edificação comum sem nome, a marca de torre e o símbolo repetido são retirados; os demais andam até 1,5 mm na carta. Sem lugar, o símbolo é omitido e o relatório diz qual foi. O que sai do desenho continua no GeoPackage.
 - A bandeira de escola, a cruz de templo e o símbolo de saúde de um prédio desenhado em planta trocam de lado, encostados nele. O prédio não se move.
 - O nome do afluente fica só no braço dele, nunca no lago do rio principal, mesmo quando o vetor leva a linha até o meio do lago. No braço estreito a letra diminui; se nem assim couber, o nome vai para o trecho de margem simples ou para a margem.
 - A seta de corrente aparece só onde o rio de margem dupla cruza a borda da folha, do lado de dentro.
-- Cidade, distrito, vila e povoado sempre têm nome, em negrito para cidade e distrito. A caixa alta é usada em cidade; a norma a reserva a mais de 100 mil habitantes e os vetores não trazem a população, então confira cidade pequena.
+- Cidade, distrito, vila e povoado sempre têm nome, em negrito para cidade e distrito. A caixa alta é usada em cidade; a norma a reserva a mais de 100 mil habitantes e os vetores não trazem a população, então confira cidade pequena. O editor não grava população suposta no GeoPackage; se você preencher a real, vale a sua. Sem ela, o nome da cidade não aparece ao abrir o GeoPackage no QGIS com o estilo oficial.
 - Ponte, pista, praia e ilha têm um nome só, mesmo quando a feição vem partida na divisa das folhas de origem.
 - Inicial minúscula no vetor é corrigida: "Chac orla Dourada" sai "Chac Orla Dourada".
 - O número da quadrícula no meio da folha corre sobre a própria linha para fugir dos símbolos. A edificação genérica que ainda sobrar embaixo dele não é desenhada, mas continua no GeoPackage. O editor não reduz edificações por densidade; isso é feito no generalizador.
@@ -106,7 +142,7 @@ A escolha vale para o GeoTIFF e para o PDF. A posição dos nomes é a mesma nas
 | `SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>.tif` | Carta em GeoTIFF, SIRGAS 2000 |
 | O mesmo nome, em `.pdf` | Carta em PDF georreferenciado; é imagem, sem os vetores |
 | `<INOM>.gpkg` | Vetores já editados, com nomes e símbolos nos atributos oficiais de edição |
-| `<INOM>_relatorio.md` | Passos com falha, classes sem correspondência, sobreposições, símbolos deslocados e omitidos, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
+| `<INOM>_relatorio.md` | Passos com falha, [avisos](#avisos), sobreposições, símbolos deslocados e omitidos, repetições eliminadas, nomes sem lugar, nomes omitidos e itens que saíram no texto padrão |
 | `<INOM>_nomes.json` | Posição de cada nome |
 | `<INOM>_folha.json` | Nome e rodapé da carta, usados no redesenho |
 | `<INOM>_correcoes.json` | Correções pedidas ao agente, se houver |
@@ -164,7 +200,7 @@ O servidor foi testado em Linux e ainda não foi ligado a um programa de IA no W
 
 **Atenção:** sem essa opção, a edição é refeita do zero e os ajustes feitos à mão se perdem. Só as correções feitas pelo agente são reaplicadas.
 
-Correção que se repete em várias folhas deve virar regra em [`regras_rotulo.json`](plugin/editor_dsg/motor/regras_rotulo.json), que guarda abreviações, siglas e tipos que ficam sem nome. As siglas de órgãos foram aprendidas no Tocantins e precisam de ajuste em outros estados.
+Correção que se repete em várias folhas deve virar regra em [`regras_rotulo.json`](plugin/editor_dsg/motor/regras_rotulo.json), que guarda abreviações, siglas e tipos que ficam sem nome. As siglas de órgãos estaduais ficam em `siglas_por_uf` e só valem nas folhas daquele estado. Hoje há só as do Tocantins; para outro estado, acrescente uma lista com o nome dele.
 
 ## Agente de IA
 
@@ -203,11 +239,13 @@ python3 plugin/editor_dsg/editar_carta.py minha_folha saida --nome "Nome da Cart
 | `--municipio`, `--uf` | Lugar que pode sair dos nomes | achado pela posição |
 | `--so-tif`, `--so-pdf` | Gera só um dos formatos | gera os dois |
 | `--redesenhar` | Usa o GeoPackage já editado da pasta de saída | desligado |
+| `--aprovada` | Com `--redesenhar`, gera a versão final, sem a marca RASCUNHO | desligado |
+| `--equidistancia` | Equidistância das curvas, em metros | a da escala |
 | `--sem-correcoes` | Edita do zero, sem reaplicar as correções guardadas | desligado |
 
 ## Treino e validação
 
-As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.6.0:
+As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já editadas e publicadas, e conferidas em outras três. Medidas da versão 0.7.0:
 
 | Folha de validação | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
@@ -225,6 +263,7 @@ As regras foram aprendidas em cinco folhas 1:25.000 da região de Palmas/TO já 
 - Quais nomes omitir é escolha do editor, e o motor acerta em parte.
 - Córrego sem trecho livre fica sem nome.
 - A contagem de sobreposições do relatório não inclui os nomes de rio: confira-os na carta.
+- Pontes, bueiros e barragens não saem do lugar para se afastar uns dos outros. Onde estão muito juntos, os símbolos podem se encostar.
 - Desenha o que está no vetor: erro na origem aparece na carta.
 - As abreviações variaram entre as folhas de treino ("EM" e "EMEF" para escola municipal). Vale fixar um padrão nas regras.
 

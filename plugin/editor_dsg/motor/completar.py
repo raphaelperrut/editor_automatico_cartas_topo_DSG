@@ -7,6 +7,19 @@ de apresentação e fica contada no relatório, para o editor humano conferir.
 from qgis.core import NULL, QgsFeatureRequest, QgsGeometry, QgsSpatialIndex
 
 VAZIO = (None, NULL, 9999, "9999", "")
+# A letra do nome da cidade depende da população, que o vetor 3.0 não traz; sem ela o estilo oficial não desenha o nome.
+# O número suposto fica só no estilo da carta e nunca vai para o GeoPackage (ET-RDG, 1.4.5: caixa alta a partir de 100 mil
+# habitantes, o que não se espera de um distrito).
+POPULACAO = ("(CASE WHEN populacao IS NULL OR populacao IN (0, 9999) THEN CASE WHEN lower(nome) LIKE 'distrito%' THEN 50000 ELSE 100000 END "
+             "ELSE populacao END)")
+
+
+def populacao(f):
+    p = f["populacao"]
+    if p in VAZIO or not p:
+        return 50000 if str(f["nome"]).lower().startswith("distrito") else 100000
+    return float(p)
+
 FIXOS = {
     "elemnat_trecho_drenagem_l": {"tipo": 1, "regime": 1, "em_galeria_bueiro": 2, "posicao_rotulo": 2, "direcao_fixada": 1},
     "cobter_massa_dagua_a": {"tipo": 7, "regime": 1},
@@ -86,10 +99,9 @@ def completar(b, registrar=print):
         f.id(): {iv: 2} for f in alt.getFeatures() if f["tipo"] in (26, 27)
         and not any(r.intersects(f.geometry().buffer(3, 4)) and
                     r.intersection(f.geometry().buffer(3, 4)).length() > 0.5 * f.geometry().length() for r in rodovias)})
-    # a letra do nome da cidade depende da população; sem ela o nome não é desenhado
-    # (ET-RDG, 1.4.5: negrito; caixa alta só acima de 100 mil habitantes, o que não se espera de um distrito)
-    aplicar("llp_localidade_p", lambda f: {"populacao": 50000 if str(f["nome"]).lower().startswith("distrito") else 100000}
-            if f["tipo"] in (1, 2, 3) else {})
+    supostas = [str(f["nome"]) for f in b["llp_localidade_p"].getFeatures() if f["tipo"] in (1, 2, 3) and (f["populacao"] in VAZIO or not f["populacao"])]
+    if supostas:
+        contagem[f"população não informada, letra do nome escolhida sem ela e nada gravado: {', '.join(sorted(set(supostas)))}"] = len(supostas)
     # via sem pavimento com canteiro não tem símbolo no estilo oficial e sairia em vermelho
     nv = [f.name() for f in vias.fields()]
     ruins = {f.id(): {nv.index("canteiro_divisorio"): 2} for f in vias.getFeatures()

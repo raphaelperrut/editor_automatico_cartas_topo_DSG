@@ -282,6 +282,9 @@ def redesenhar(carta, pasta=None, dados=None, folha=None):
     if folha:
         if dados:
             raise ErroDoAgente("use dados ou folha, não os dois")
+        pedida = (folha.get("info_tecnica") or {}).get("equidistancia_personalizada")
+        if "equidistancia_da_edicao" in folha or (pedida is not None and str(pedida) != str(f.get("info_tecnica", {}).get("equidistancia_personalizada"))):
+            raise ErroDoAgente("a equidistância não muda no redesenho, porque as curvas mestras já foram marcadas; edite a carta de novo a partir dos vetores")
         nova = {**f, **folha, "info_tecnica": {**f.get("info_tecnica", {}), **folha.get("info_tecnica", {})}}
         # as fases que não foram citadas ficam como estavam
         trocadas = {cor.chave(x["nome"]): x for x in folha.get("fases", [])}

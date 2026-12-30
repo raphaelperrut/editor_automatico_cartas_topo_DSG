@@ -6,7 +6,7 @@
 |---|---|---|
 | Conversão | Leva os vetores da EDGV 3.0 (shapefiles ou GeoPackage do generalizador) para um GeoPackage na EDGV Topo 1.4, em UTM, com os mapeamentos oficiais do repositório `modelagens`. Classe sem correspondência vai para o relatório | `motor/converter_edgv.py` |
 | Enquadramento | Usa o INOM gravado pelo generalizador ou, sem ele, a menor folha em que os vetores cabem | `editar_carta.py` |
-| Atributos que faltam | Preenche o que a Topo 1.4 exige e o shapefile não traz. Só mexe em valor vazio ou 9999 | `motor/completar.py` |
+| Atributos que faltam | Preenche o que a Topo 1.4 exige e o shapefile não traz. Só mexe em valor vazio ou 9999, e o relatório conta cada um. A população das cidades nunca é gravada: o valor suposto fica só no estilo da carta | `motor/completar.py` |
 | Edição | Executa em sequência os algoritmos do Ferramentas de Edição: grade, orientação das curvas, identificador de rodovia, torres, símbolos de vegetação e de área, cotas das curvas mestras e outros. Em 1:50.000 e 1:100.000, retira números de rodovia repetidos e pontos de mudança entre ruas. Passo que falha não interrompe os demais e aparece no relatório | `motor/preparar.py` |
 | Texto dos nomes | Abrevia e troca por sigla segundo regras editáveis | `motor/textos.py`, `motor/regras_rotulo.json` |
 | Escolha dos nomes | Regressão logística estima se o nome iria para a carta, pelo tipo da feição, pelo tamanho do nome e pela vizinhança | `motor/pesos_selecao.json` |
@@ -16,6 +16,9 @@
 | Nome de rio | Separa o corpo do rio principal dos braços, pelo polígono com nome ou pela largura da água, e escreve o nome do afluente só no braço dele, entre as duas margens, com letra de 14 a 7 pontos | `motor/rotular.py` |
 | Nome único | Pedaços de ponte, pista, praia ou ilha com o mesmo nome, ou encostados em que um nome contém o outro, contam como uma feição. Fica o nome mais completo, no pedaço maior | `motor/rotular.py` |
 | Letra | Compara a largura com que o QGIS desenha cada estilo com a do arquivo da fonte. Se for outra, como acontecia no Windows, troca pela certa e avisa | `motor/letras.py` |
+| Obras em ponto | Ponte, bueiro, vau, barragem, aterro e corte recebidos como ponto viram uma linha curta, do tamanho do símbolo, orientada pela via ou pela drenagem | `motor/obras_ponto.py` |
+| Equidistância | Confere a da escala com as cotas das curvas, usa a que os vetores permitem e marca as curvas mestras a partir dela | `motor/curvas.py` |
+| Avisos | Lista o que ficou fora da carta e as feições que saem em vermelho por falta de atributo | `motor/avisos.py` |
 | Pontes | O símbolo passa a ser um trecho da própria via, com a largura dela, e o corte ou aterro para onde a ponte começa. Em 1:50.000 e 1:100.000, a ponte curta tem pelo menos 1,5 mm | `motor/pontes.py` |
 | Correção dirigida | Muda só o que foi pedido em uma carta já editada, direto no GeoPackage, e guarda o valor de antes e o de depois. Se uma correção da lista falhar, nenhuma é gravada. Depois do redesenho, compara a imagem nova com a anterior e lista o que mudou fora dos pontos corrigidos | `motor/correcoes.py`, `agente.py`, `servidor_mcp.py` |
 | Montagem e desenho | Aplica os estilos e a folha modelo oficiais. O texto recorta as linhas de baixo com um contorno de 0,2 mm | `motor/montar.py` |
@@ -41,7 +44,7 @@ As abreviações saíram da comparação entre o nome no vetor e o texto impress
 
 ## Validação
 
-Medidas da versão 0.6.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
+Medidas da versão 0.7.0. As regras de não sobreposição foram escritas depois de ver estas folhas: a tabela mostra que a presença de nomes se manteve ou melhorou, mas não é um teste cego. Na 0.1, com as regras ainda sem vê-las, os presentes eram 102, 142 e 9.
 
 | Folha | Área com a mesma cor | Nomes conferidos | Presentes | Texto igual, entre os presentes |
 |---|---|---|---|---|
@@ -63,11 +66,19 @@ Rodaram as duas folhas 1:50.000 de Palmas (MI 1644-1 e 1644-3) e a metade oeste 
 
 | Folha | Nomes colocados | Sem lugar livre | Omitidos pela seleção | Repetições eliminadas |
 |---|---|---|---|---|
-| MI 1644-1, 1:50.000 | 379 | 146 | 356 | 62 |
-| MI 1644-3, 1:50.000 | 255 | 120 | 77 | 15 |
-| MI 1644, metade oeste, 1:100.000 | 266 | 132 | 563 | 26 |
+| MI 1644-1, 1:50.000 | 383 | 146 | 356 | 62 |
+| MI 1644-3, 1:50.000 | 259 | 120 | 77 | 15 |
+| MI 1644, metade oeste, 1:100.000 | 272 | 133 | 570 | 28 |
 
-Vetores de entrada: generalizador 0.6.0. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo, e o Ribeirão Taquaruçu Grande ficou sem nome, por falta de lugar.
+Vetores de entrada: generalizador 0.7.1. Nenhum nome cobre outro nome, rio ou linha de energia. Na MI 1644-3, uma cota encosta em um símbolo; na 1:100.000, uma cota encosta em um símbolo e outra em um texto fixo, e o Ribeirão Taquaruçu Grande ficou sem nome, por falta de lugar.
+
+Obras que chegaram como ponto e saem na carta:
+
+| Folha | Pontes | Bueiros | Vaus | Barragens | Aterros | Cortes | Fora, sem a via |
+|---|---|---|---|---|---|---|---|
+| MI 1644-1, 1:50.000 | 26 | 81 | 2 | 0 | 4 | 0 | 0 |
+| MI 1644-3, 1:50.000 | 11 | 64 | 5 | 0 | 0 | 0 | 2 |
+| MI 1644, metade oeste, 1:100.000 | 48 | 130 | 6 | 15 | 3 | 1 | 12 |
 
 ## QGIS 4
 
