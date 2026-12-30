@@ -34,6 +34,7 @@ class Banco:
     def __init__(self, gpkg):
         self.gpkg = gpkg
         self.camadas = {}
+        self.completados = {}  # atributo -> quantos valores o editor preencheu
 
     def __getitem__(self, nome):
         if nome not in self.camadas:
@@ -153,6 +154,36 @@ def _escudos(b, escala):
     lyr.reload()
 
 
+def _escudos_fora_das_obras(b, escala, livre_mm=2.1, alcance_mm=10):
+    """O número da rodovia corre pela própria via até deixar de cobrir ponte, bueiro ou barragem."""
+    lyr, vias = b["edicao_identificador_trecho_rod_p"], b["infra_via_deslocamento_l"]
+    obras = [f.geometry() for c in ("infra_elemento_viario_l", "infra_barragem_l") for f in b[c].getFeatures()]
+    escudos = {f.id(): f.geometry() for f in lyr.getFeatures()}
+    mud = {}
+    for i, g in escudos.items():
+        if all(g.distance(o) >= livre_mm * escala for o in obras):
+            continue
+        area = g.boundingBox().buffered((alcance_mm + 2) * escala)
+        perto = [v.geometry() for v in vias.getFeatures(QgsFeatureRequest().setFilterRect(area)) if v["tipo"] == RODOVIA]
+        if not perto:
+            continue
+        eixo = QgsGeometry.unaryUnion(perto).mergeLines()
+        eixo = min((QgsGeometry(p) for p in eixo.asGeometryCollection()) if eixo.isMultipart() else [eixo], key=g.distance)
+        base = eixo.lineLocatePoint(g)
+        for passo in range(1, int(alcance_mm * 2) + 1):
+            lugares = [eixo.interpolate(d) for d in (base + passo * escala / 2, base - passo * escala / 2) if 0 < d < eixo.length()]
+            livres = [q for q in lugares if all(q.distance(o) >= livre_mm * escala for o in obras)
+                      and all(q.distance(e) >= 5 * escala for k, e in escudos.items() if k != i)]
+            if livres:
+                escudos[i] = livres[0]
+                novo = QgsGeometry(livres[0])
+                novo.convertToMultiType()
+                mud[i] = novo
+                break
+    lyr.dataProvider().changeGeometryValues(mud)
+    lyr.reload()
+
+
 def _limite_especial(b, moldura_geom):
     """Contorno das áreas especiais, sem o trecho que coincide com a moldura."""
     borda = moldura_geom.convertToType(QgsWkbTypes.LineGeometry, True).buffer(2, 4)
@@ -188,7 +219,7 @@ def executar(gpkg, inom, epsg, escala, registrar=print):
         return lambda: processing.run(fe + nome, p)
 
     passos = [
-        ("atributos que faltam no 3.0", lambda: completar(b, registrar)),
+        ("atributos que faltam no 3.0", lambda: b.completados.update(completar(b, registrar))),
         ("número de faixas ausente", lambda: _faixas(via)),
         ("grid", lambda: _grid(b, m, escala)),
         ("orientação das curvas", alg("setcurveorientation", INPUT=b["elemnat_curva_nivel_l"], ORIENTATION=0)),
@@ -235,6 +266,7 @@ def executar(gpkg, inom, epsg, escala, registrar=print):
     ]
     if escala > 25:
         passos += [("pontos de mudança entre ruas", lambda: _mudanca_em_rua(b)), ("números de rodovia repetidos", lambda: _escudos(b, escala))]
+    passos.append(("números de rodovia fora das pontes", lambda: _escudos_fora_das_obras(b, escala)))
     rel = []
     for nome, f in passos:
         t = time.time()

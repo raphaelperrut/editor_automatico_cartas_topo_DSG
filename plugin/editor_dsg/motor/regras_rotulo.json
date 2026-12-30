@@ -50,22 +50,31 @@
   ["Prefeitura( Municipal)?.*|.*Edif[ií]cio.* Prefeitura.*", "Pref"],
   ["Detran.*|Departamento Estadual de Tr[aâ]nsito", "DETRAN"],
   ["Conselho Regional de Engenharia e Agronomia", "CREA"],
-  ["(Anexo \\d+ – )?Secretaria (de Estado )?da Fazenda.*", "SEFAZ"],
-  ["Secretaria (de Estado )?da Sa[uú]de", "SESAU"],
-  ["Secretaria (de Estado )?da Educa[cç][aã]o", "SEDUC"],
-  ["Secretaria (de Estado )?da Seguran[cç]a P[uú]blica", "SSP"],
-  ["Ag[eê]ncia Tocantinense de Transportes.*", "AGETO"],
-  ["Ag[eê]ncia Tocantinense de Saneamento", "ATS"],
-  ["Instituto de Terras", "ITERTINS"],
-  ["Instituto de Desenvolvimento Rural", "RURALTINS"],
-  ["Instituto Natureza", "Naturatins"],
   ["Shopping .*|.* Shopping", "Shopping"],
   ["Cart[oó]rio.*", "Cartório"],
   ["Catedral (Metropolitana|Diocesana).*", "Catedral"],
   ["Pol[ií]cia Rodovi[aá]ria Federal", "PRF"]
  ],
+ "siglas_por_uf": {
+  "Tocantins": [
+   ["(Anexo \\d+ – )?Secretaria (de Estado )?da Fazenda.*", "SEFAZ"],
+   ["Secretaria (de Estado )?da Sa[uú]de", "SESAU"],
+   ["Secretaria (de Estado )?da Educa[cç][aã]o", "SEDUC"],
+   ["Secretaria (de Estado )?da Seguran[cç]a P[uú]blica", "SSP"],
+   ["Ag[eê]ncia Tocantinense de Transportes.*", "AGETO"],
+   ["Ag[eê]ncia Tocantinense de Saneamento", "ATS"],
+   ["Instituto de Terras", "ITERTINS"],
+   ["Instituto de Desenvolvimento Rural", "RURALTINS"],
+   ["Instituto Natureza", "Naturatins"]
+  ]
+ },
  "sem_nome": {
   "_leia": "Tipos de edificação que os editores deixaram sem nome em mais de 80% dos casos nas folhas de treino.",
-  "tipos": [904, 908, 998, 1298]
+  "tipos": [
+   904,
+   908,
+   998,
+   1298
+  ]
  }
 }

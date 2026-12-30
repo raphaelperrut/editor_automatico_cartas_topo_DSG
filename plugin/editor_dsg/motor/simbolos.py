@@ -14,8 +14,9 @@ LADO = 180             # janela de um símbolo de ponto: 23 mm
 
 PONTOS = ("constr_edificacao_p", "constr_deposito_p", "constr_extracao_mineral_p", "constr_ocupacao_solo_p", "infra_elemento_energia_p",
           "infra_elemento_infraestrutura_p", "infra_pista_pouso_p", "elemnat_elemento_hidrografico_p", "elemnat_sumidouro_vertedouro_p",
-          "elemnat_ponto_cotado_p", "edicao_simb_area_p", "edicao_simb_torre_energia_p", "infra_elemento_viario_p")
+          "elemnat_ponto_cotado_p", "edicao_simb_area_p", "edicao_simb_torre_energia_p")
 AREAS = ("constr_edificacao_a", "constr_deposito_a")
+OBRAS = ("infra_elemento_viario_l", "infra_barragem_l")  # ponte, bueiro, vau, túnel e barragem: o símbolo é maior que a linha
 
 
 class Pegadas:
@@ -91,7 +92,7 @@ def _nome(f):
     return "" if _vazio(v) else str(v)
 
 
-FIXAS = ("elemnat_ponto_cotado_p", "elemnat_elemento_hidrografico_p", "elemnat_sumidouro_vertedouro_p", "infra_elemento_viario_p")
+FIXAS = ("elemnat_ponto_cotado_p", "elemnat_elemento_hidrografico_p", "elemnat_sumidouro_vertedouro_p") + OBRAS
 BANDEIRA = {11: (5,), 15: (20,), 19: (6,), 20: (6,), 13: (6,)}  # tipo do símbolo de área -> centena do tipo da edificação
 
 
@@ -136,7 +137,7 @@ def separar(camadas, b, moldura_geom, escala, max_mm, folga_mm=0.2):
 
     peg = Pegadas(camadas, escala, moldura_geom)
     todas = {}
-    for c in PONTOS + AREAS:
+    for c in PONTOS + AREAS + OBRAS:
         todas.update(peg.de(c))
     folga = max(1, round(folga_mm * MM))
     dono, areas = {}, {k: v for k, v in todas.items() if k[0] in AREAS}
@@ -200,7 +201,7 @@ def separar(camadas, b, moldura_geom, escala, max_mm, folga_mm=0.2):
             esconder.setdefault(classe, []).append(fid)
             r["comuns"] += 1
             continue
-        elif any(o in todas and (_mesma(f, todas[o][1]) or classe == "constr_deposito_p" and o[0] == "constr_deposito_a"
+        elif any(o in todas and o[0] not in OBRAS and (_mesma(f, todas[o][1]) or classe == "constr_deposito_p" and o[0] == "constr_deposito_a"
                                  and todas[o][1].geometry().contains(f.geometry())) for o in choque):
             esconder.setdefault(classe, []).append(fid)
             r["repetidos"] += 1
@@ -214,6 +215,11 @@ def separar(camadas, b, moldura_geom, escala, max_mm, folga_mm=0.2):
             em_volta = set(map(tuple, _engordar(todas[proprias[0]][0], 1).tolist()))
             if _tipo(f) in (11, 13, 19, 20):
                 visivel = 0.9 * sum(x not in predio for x in map(tuple, p.tolist()))
+        def da_via(pt):
+            q = QgsGeometry.fromPointXY(pt)
+            return min((ruas[i].distance(q) for i in ix.intersects(q.boundingBox().buffered(escala))), default=escala)
+
+        antes = da_via(onde)
         for raio in np.arange(1, limite + 0.5, 1):
             if melhor is not None and raio > melhor[0]:
                 break
@@ -229,7 +235,9 @@ def separar(camadas, b, moldura_geom, escala, max_mm, folga_mm=0.2):
                 alvo = QgsPointXY(onde.x() + d[0] * peg.upp, onde.y() - d[1] * peg.upp)
                 passo = QgsGeometry.fromPolylineXY([onde, alvo])
                 atravessa = not predio and any(ruas[i].intersects(passo) for i in ix.intersects(passo.boundingBox()))
-                nota = math.hypot(*d) + 0.6 * MM * atravessa
+                depois = antes if predio else da_via(alvo)
+                em_cima = depois < 0.7 * escala and depois < antes - 0.05 * escala  # não fugir de um símbolo para cima da via
+                nota = math.hypot(*d) + 0.6 * MM * (atravessa or em_cima)
                 if melhor is None or nota < melhor[0]:
                     melhor = nota, d, q
         if melhor is None:

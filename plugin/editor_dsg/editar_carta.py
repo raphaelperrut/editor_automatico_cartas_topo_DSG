@@ -6,7 +6,7 @@ Uso:
                           [--municipio Palmas] [--uf Tocantins] [--so-pdf | --so-tif] [--dpi 300|400|500]
                           [--escala 25|50|100] [--fase "Imageamento=1º CGEO;03/2024"] ...
                           [--data-criacao MM/AAAA] [--data-edicao DD/MM/AAAA] [--pec-planimetrico A] [--pec-altimetrico A]
-                          [--especificacao "..."] [--origem-altimetrica "..."]
+                          [--especificacao "..."] [--origem-altimetrica "..."] [--equidistancia METROS]
 
 ENTRADA  pasta com os shapefiles de UMA folha, o .zip do BDGEx ou o .gpkg do generalizador
 SAIDA    pasta onde ficam o TIFF e o PDF, com o nome do BDGEx (SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>),
@@ -14,6 +14,8 @@ SAIDA    pasta onde ficam o TIFF e o PDF, com o nome do BDGEx (SCN_Carta_Topogra
 
 O GeoPackage traz os nomes e símbolos nos atributos oficiais de edição. Depois de mexer nele no QGIS,
 rode de novo com --redesenhar para gerar a carta sem refazer a edição.
+
+Toda carta sai com a marca RASCUNHO na margem. Depois de revisar e aprovar, --redesenhar --aprovada gera a versão final, sem ela.
 """
 import argparse
 import glob
@@ -258,16 +260,21 @@ def main():
                    help="fase da produção para a tabela do rodapé; repita para cada fase e separe vários executantes com +")
     for chave, opcao, _, titulo, _ in padroes.INFO:
         p.add_argument(opcao, dest=chave, help=f"{titulo}" + ("" if chave in padroes.FORMATO_DATA else f" (padrão: {padroes.padrao(chave)})"))
+    p.add_argument("--equidistancia", type=int, metavar="METROS", help="equidistância das curvas (padrão: a da escala, conferida com os vetores)")
     p.add_argument("--municipio")
     p.add_argument("--uf")
     p.add_argument("--dpi", type=int, choices=(300, 400, 500), default=400, help="resolução de saída (padrão: 400)")
     p.add_argument("--so-pdf", action="store_true")
     p.add_argument("--so-tif", action="store_true")
     p.add_argument("--redesenhar", action="store_true", help="usa o GeoPackage já editado que está na pasta de saída")
+    p.add_argument("--aprovada", action="store_true",
+                   help="com --redesenhar: a carta foi revisada e aprovada por um editor e sai sem a marca de rascunho")
     p.add_argument("--sem-correcoes", action="store_true", help="edita do zero, sem reaplicar as correções guardadas ao lado da carta")
     a = p.parse_args()
     if a.so_pdf and a.so_tif:
         p.error("use só um entre --so-pdf e --so-tif")
+    if a.aprovada and not a.redesenhar:
+        p.error("--aprovada só vale com --redesenhar: primeiro gere a carta, revise e só então exporte a versão final")
     conferir_ambiente()
     inicio = time.time()
 
@@ -301,11 +308,13 @@ def main():
     if not mun:
         mun, uf_achada = municipio_do_ponto(lon, lat)
         uf = uf or uf_achada
+    uf = UFS.get(str(uf or "").strip().upper(), uf)  # aceita TO ou Tocantins: as siglas dos órgãos dependem do estado
     base = os.path.join(os.path.abspath(a.saida), inom)
     gpkg = base + ".gpkg"
     import ambiente
 
     ambiente.iniciar(TERCEIROS)
+    import avisos
     import converter_edgv
     import montar
     import preparar
@@ -323,7 +332,7 @@ def main():
     epsg = int(MapBuildControllerUtils().getEpsg(inom[0], int(inom[3:5])))
     if escala != 25:
         print(f"  escala 1:{escala}.000: a posição dos nomes foi aprendida em cartas 1:25.000; confira com mais atenção", flush=True)
-    conv, passos, nomes = {}, [], {}
+    conv, passos, nomes, completados = {}, [], {}, {}
     if a.redesenhar:
         if not os.path.exists(gpkg):
             raise SystemExit(f"ERRO: não há {gpkg} para redesenhar")
@@ -335,11 +344,20 @@ def main():
                 except PermissionError:
                     raise SystemExit(f"ERRO: {gpkg} está aberto. Remova do projeto do QGIS as camadas dele ou escolha outra pasta de saída.")
         etapa(5, f"{inom} ({dados['nome']}): convertendo EDGV 3.0 para EDGV Topo 1.4")
-        conv = converter_edgv.converter(entrada, gpkg, epsg, TERCEIROS)
+        conv = converter_edgv.converter(entrada, gpkg, epsg, TERCEIROS, escala)
         if not conv.get("gravadas"):
             raise SystemExit("ERRO: nenhuma feição EDGV 3.0 reconhecida; confira se a entrada é a dos vetores da folha")
+        for t in avisos.da_conversao(conv):
+            print(f"AVISO: {t}", flush=True)
+    acertar_equidistancia(gpkg, dados, ficha, escala, a.equidistancia, guardada if a.redesenhar else None)
+    if not a.redesenhar:
+        import curvas
+
+        n = curvas.acertar_mestras(gpkg, dados["info_tecnica"]["equidistancia_personalizada"])
+        print(f"  ok   curvas mestras: {n} trocas entre mestra e normal", flush=True)
         etapa(10, "aplicando os algoritmos oficiais de edição")
-        _, passos = preparar.executar(gpkg, inom, epsg, escala, lambda t: print(t, flush=True))
+        oficial, passos = preparar.executar(gpkg, inom, epsg, escala, lambda t: print(t, flush=True))
+        completados = oficial.completados
     guardadas = base + "_correcoes.json"
     if not a.redesenhar and os.path.exists(guardadas) and a.sem_correcoes:
         os.replace(guardadas, base + "_correcoes_anteriores.json")
@@ -354,6 +372,11 @@ def main():
         if guardadas and os.path.exists(guardadas):
             banco = None
             reaplicar(gpkg, escala, comp)
+    vermelhas = avisos.do_simbolo(avisos.sem_simbolo(comp._obra.camadas_carta))
+    for t in vermelhas:
+        print(f"AVISO: {t}", flush=True)
+    if not a.aprovada:
+        montar.marcar_rascunho(comp)
     etapa(70, "desenhando a carta")
     saidas = montar.exportar(comp, carta, a.dpi, pdf=not a.so_tif, tif=not a.so_pdf)
     fechar(gpkg)
@@ -364,9 +387,9 @@ def main():
         with open(base + "_nomes.json", "w", encoding="utf-8") as arq:
             json.dump(nomes, arq, ensure_ascii=False, indent=1, default=float)
     if a.redesenhar:
-        anotar_redesenho(base, dados, saidas, a.dpi, time.time() - inicio)
+        anotar_redesenho(base, dados, saidas, a.dpi, time.time() - inicio, a.aprovada)
     else:
-        relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio)
+        relatorio(base, dados, conv, passos, nomes, saidas, a.dpi, time.time() - inicio, vermelhas, completados)
     falhas = [s["passo"] for s in passos if not s["ok"]]
     etapa(100, f"pronto em {time.time() - inicio:.0f} s" + (f"; passos com falha: {', '.join(falhas)}" if falhas else ""))
     print("RELATORIO:", base + "_relatorio.md", flush=True)
@@ -377,6 +400,37 @@ def main():
     shutil.rmtree(temp, ignore_errors=True)
     sys.stdout.flush()
     os._exit(0)  # o encerramento do QGIS sem interface pode travar depois de tudo gravado
+
+
+def acertar_equidistancia(gpkg, dados, ficha, escala, pedida, guardada):
+    """Define a equidistância desenhada e impressa na margem, conferida com as curvas.
+
+    `guardada`: ficha da carta que está sendo redesenhada. As curvas mestras são marcadas na edição, então o redesenho
+    não pode mudar a equidistância, venha o pedido da linha de comando, do JSON ou do agente.
+    """
+    import curvas
+
+    if pedida is None:
+        pedida = dados["info_tecnica"].get("equidistancia_personalizada")
+    try:
+        pedida = int(pedida) if pedida not in (None, "") else None
+    except (TypeError, ValueError):
+        raise SystemExit(f"ERRO: equidistância não reconhecida: {pedida}. Use um número inteiro de metros")
+    antes = None
+    if guardada and os.path.exists(guardada):
+        antes = json.load(open(guardada, encoding="utf-8")).get("equidistancia_da_edicao")
+    if antes and pedida and pedida != int(antes):
+        raise SystemExit(f"ERRO: a carta foi editada com equidistância de {antes} m; para mudar para {pedida} m, edite de novo a partir dos vetores")
+    try:
+        eq, textos = curvas.definir(curvas.cotas(gpkg), escala, antes or pedida)
+    except ValueError as e:
+        raise SystemExit(f"ERRO: {e}")
+    dados["info_tecnica"]["equidistancia_personalizada"] = ficha["info_tecnica"]["equidistancia_personalizada"] = eq
+    if antes or not guardada:
+        ficha["equidistancia_da_edicao"] = eq
+    dados["avisos_curvas"] = textos
+    for t in textos:
+        print(f"AVISO: curvas de nível: {t}", flush=True)
 
 
 def reaplicar(gpkg, escala, comp):
@@ -398,12 +452,13 @@ def reaplicar(gpkg, escala, comp):
         cam.reload()
 
 
-def anotar_redesenho(base, dados, saidas, dpi, s):
+def anotar_redesenho(base, dados, saidas, dpi, s, aprovada=False):
     """O relatório da edição continua valendo; o redesenho só acrescenta as correções."""
     arq, marca = base + "_relatorio.md", "\n## Correções e redesenho\n"
     antigo = open(arq, encoding="utf-8").read().split(marca)[0] if os.path.exists(arq) else f"# {dados['inom']} - {dados['nome']}\n"
     L = [f"Redesenhada em {time.strftime('%d/%m/%Y %H:%M')}, em {s:.0f} s, a {dpi} dpi. Arquivos: "
-         + ", ".join(os.path.basename(v) for v in saidas.values()) + ".", ""]
+         + ", ".join(os.path.basename(v) for v in saidas.values()) + ".",
+         "Versão final: carta declarada revisada e aprovada, sem a marca de rascunho." if aprovada else "Rascunho, com a marca na margem.", ""]
     if os.path.exists(base + "_correcoes.json"):
         for c in json.load(open(base + "_correcoes.json", encoding="utf-8"))["correcoes"]:
             quem = c["alvo"]["nome"] or c["alvo"]["texto"] or f"{c['alvo']['classe']} {c['alvo']['fid']}"
@@ -426,28 +481,45 @@ def fechar(gpkg):
     con.close()
 
 
-def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s):
-    L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s, a {dpi} dpi. Rascunho automático: revisar antes de publicar.", "",
+def relatorio(base, dados, conv, passos, nomes, saidas, dpi, s, vermelhas=(), completados=None):
+    L = [f"# {dados['inom']} - {dados['nome']}", "", f"Gerada em {s:.0f} s, a {dpi} dpi. Rascunho automático, com a marca RASCUNHO na margem. "
+         "Depois de revisar e aprovar, redesenhe com a opção de carta aprovada para gerar a versão final.", "",
          "## Arquivos", ""] + [f"- {os.path.basename(v)}" for v in saidas.values()] + [f"- {os.path.basename(base)}.gpkg (edição em vetor)", ""]
     if dados.get("info_tecnica"):
         info, no_padrao = dados["info_tecnica"], dados.get("info_no_padrao", [])
         L += ["## Informações técnicas", ""]
         for chave, _, _, titulo, _ in padroes.INFO:
             L.append(f"- {titulo.split(' (')[0]}: {info[chave]}" + (" (padrão do editor, não informado para esta folha)" if chave in no_padrao else ""))
+        L.append(f"- Equidistância das curvas: {info['equidistancia_personalizada']} m")
+        L += [f"- Curvas de nível, conferir: {t}" for t in dados.get("avisos_curvas", [])]
         if any(c.startswith("pec_") for c in no_padrao):
             L.append("- O editor não mede o PEC: confirme a classe antes de publicar.")
         L.append("")
+    if vermelhas:
+        L += ["## Feições em vermelho na carta (corrigir o atributo no vetor de origem)", ""] + [f"- {t}" for t in vermelhas] + [""]
     if conv:
+        import avisos
+
         L += ["## Conversão", "", f"- Feições gravadas: {conv.get('gravadas')}"]
-        for chave, titulo in (("sem_classe", "Classes sem correspondência na EDGV Topo 1.4"),
-                              ("valor_nao_numerico", "Valores fora do domínio, gravados como 9999")):
-            if conv.get(chave):
-                L += [f"- {titulo}: {json.dumps(conv[chave], ensure_ascii=False)}"]
+        L += [f"- Atenção: {t}" for t in avisos.da_conversao(conv)]
+        if conv.get("valor_nao_numerico"):
+            L += [f"- Valores fora do domínio, gravados como 9999: {json.dumps(conv['valor_nao_numerico'], ensure_ascii=False)}"]
+        obras = conv.get("obras_em_ponto") or {}
+        if obras.get("desenhadas"):
+            L += ["- Obras recebidas como ponto e desenhadas como linha curta, do tamanho do símbolo: "
+                  + ", ".join(f"{n} {c}" for c, n in obras["desenhadas"].items())]
+        if obras.get("juntas"):
+            L += ["- Obras iguais a menos de 1 mm uma da outra, juntadas em uma só: " + ", ".join(f"{n} {c}" for c, n in obras["juntas"].items())]
+        if obras.get("sob_ponte"):
+            L += [f"- Bueiros omitidos por ficarem embaixo do símbolo de uma ponte, de um vau ou de uma barragem: {obras['sob_ponte']}"]
         L.append("")
     if passos:
         ruins = [p for p in passos if not p["ok"]]
         L += ["## Algoritmos de edição", "", f"- {len(passos) - len(ruins)} de {len(passos)} passos concluídos"]
         L += [f"- FALHA em {p['passo']}: {p['erro']}" for p in ruins] + [""]
+    if completados and any(completados.values()):
+        L += ["## Atributos completados pelo editor", "", "O vetor 3.0 não traz estes atributos, ou os traz vazios. São escolhas de apresentação, para conferir.", ""]
+        L += [f"- {c}: {n}" for c, n in sorted(completados.items()) if n] + [""]
     if nomes:
         L += ["## Nomes", "", f"- Colocados: {len(nomes.get('colocados', []))}"]
         if nomes.get("sobreposicoes"):

@@ -26,7 +26,7 @@ Use as ferramentas do servidor MCP `editor-cartas-dsg`. Sem ele, as mesmas funç
 | Letra grande ou pequena em rio, ilha, serra ou área especial | `tamanho_texto` |
 | Símbolo ou seta sobrando | `ocultar_simbolo` |
 | Símbolo desalinhado | `girar_simbolo`; `mover_simbolo` só até 0,28 mm |
-| Nome da carta, fases ou informações técnicas | `redesenhar` com `folha` |
+| Nome da carta, fases ou informações técnicas | `redesenhar` com `folha` (menos a equidistância, que exige editar de novo) |
 | Rua, rio ou edificação faltando, classe errada, nome errado no cadastro | não é da edição: diga que se corrige no vetor e que depois a carta é editada de novo |
 | O mesmo erro em muitas cartas | é regra: proponha mudar `editor_dsg/motor/regras_rotulo.json` ou `editor_dsg/motor/limites.json`, não remende carta por carta |
 
@@ -48,11 +48,11 @@ As correções ficam em `<INOM>_correcoes.json` e são reaplicadas se a carta fo
    Não invente: a fase sem resposta sai como "Não informado". Datum vertical e dados de terceiros vão no JSON, a partir de `editor_dsg/exemplos/folha_modelo.json`. O editor não mede o PEC: se ele sair no padrão, diga isso na entrega.
 3. Rode, com pasta de saída fora da de entrada:
    `python3 editor_dsg/editar_carta.py ENTRADA SAIDA --nome "Nome" --fase "Imageamento=1º CGEO;03/2024" --fase "Edição=DSG;12/2026" --dados folha.json`
-   Informações técnicas: `--data-criacao`, `--data-edicao`, `--pec-planimetrico`, `--pec-altimetrico`, `--especificacao`, `--origem-altimetrica`.
+   Informações técnicas: `--data-criacao`, `--data-edicao`, `--pec-planimetrico`, `--pec-altimetrico`, `--especificacao`, `--origem-altimetrica`, `--equidistancia` (só se a pessoa pedir uma diferente da escala).
    Um `--fase` por fase; vários executantes separados por ` + `. `--nome`, `--fase` e `--dados` são opcionais.
    No Windows: `rodar.bat` com os mesmos argumentos, que acha o QGIS sozinho. Serve o QGIS 4 ou o 3.28 em diante; sem QGIS na máquina, peça para instalar. Leva de 1 a 2 minutos e pede uns 5 GB de memória livre. Não rode mais de 2 ou 3 folhas ao mesmo tempo.
    A saída é a 400 dpi. Use `--dpi 300` ou `--dpi 500` só se a pessoa pedir.
-4. O TIFF e o PDF saem com o nome do BDGEx (`SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>`). Leia `<INOM>_relatorio.md`. Trate passos com FALHA, classes sem correspondência, nomes sem lugar e nomes omitidos. A linha de sobreposições deve ter zero nome sobre outro nome, edificação, rio e linha de energia; se não tiver, é número de cota sem lugar livre: olhe cada um.
+4. O TIFF e o PDF saem com o nome do BDGEx (`SCN_Carta_Topografica_Matricial-<NOME>-<INOM>-<ESCALA>`). Leia `<INOM>_relatorio.md`. Conte à pessoa cada linha de AVISO: classe que ficou fora da carta, feição em vermelho por falta de atributo, curvas que não combinam com a equidistância. As duas primeiras se corrigem no vetor de origem. Trate também passos com FALHA, nomes sem lugar e nomes omitidos. A linha de sobreposições deve ter zero nome sobre outro nome, edificação, rio e linha de energia; se não tiver, é número de cota sem lugar livre: olhe cada um.
 5. Olhe a carta: recorte o TIFF em quadros de cerca de 1500 pixels e confira cores fora do padrão (vermelho vivo indica atributo fora do domínio), nomes cobrindo símbolos, nome de rio e serra, e as tabelas da margem.
 6. Corrija o que achar como na seção anterior. Ajuste feito à mão no GeoPackage, fora das ferramentas, se perde se a carta for editada de novo.
 7. Entregue TIFF, PDF, GeoPackage e a lista do que ainda precisa de olho humano.
@@ -66,5 +66,9 @@ As correções ficam em `<INOM>_correcoes.json` e são reaplicadas se a carta fo
 - Seta de corrente só junto à borda, do lado de dentro. Nome de ponte ao lado do símbolo, nunca em cima.
 - Correção que se repete em várias folhas vira regra em `editor_dsg/motor/regras_rotulo.json`, não ajuste à mão.
 - Se mudar regras ou pesos, compare com cartas finais que não foram usadas no ajuste antes de dizer que melhorou.
-- O resultado é rascunho. Diga isso, e diga o que não foi conferido.
+- O resultado é rascunho e sai com a marca RASCUNHO na margem. Diga isso, e diga o que não foi conferido.
+- Nunca use `--aprovada` nem marque "Carta revisada e aprovada": tirar a marca é decisão do editor humano. Quando a pessoa aprovar, diga a ela que rode o plugin com "Só redesenhar" e "Carta revisada e aprovada" na mesma pasta.
+- A equidistância não muda no redesenho. Se estiver errada, a carta tem de ser editada de novo a partir dos vetores, com `--equidistancia`.
+- Ponte, bueiro, vau, barragem, aterro e corte recebidos como ponto são desenhados como linha curta, do tamanho do símbolo. Não descreva esse comprimento como o da obra.
+- Sigla de órgão estadual só vale no estado dela (`siglas_por_uf`). Não use sigla do Tocantins em folha de outro estado.
 - A posição dos nomes foi aprendida em 1:25.000. Em 1:50.000 e 1:100.000 não há carta final para comparar: confira os nomes com mais atenção.

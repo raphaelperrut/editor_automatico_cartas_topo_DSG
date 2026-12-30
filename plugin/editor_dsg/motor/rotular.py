@@ -20,6 +20,7 @@ import simbolos
 import montar as mt
 import obstaculos as ob
 import posicao as ps
+from completar import populacao
 from textos import REGRAS, nome_proprio, quebrar, texto_da_carta
 
 CLASSES = ("constr_edificacao_a", "constr_edificacao_p", "constr_deposito_a", "constr_deposito_p", "constr_ocupacao_solo_a",
@@ -358,7 +359,7 @@ def _localidades(b, tela, fundo, moldura_geom, escala, alcance_mm=(8, 16, 30)):
             continue
         cidade = f["tipo"] in (1, 2, 3)
         texto = nome_proprio(f["nome"])
-        if cidade and float(f["populacao"] or 0) >= 100000:  # ET-RDG, 1.4.5: caixa alta a partir de 100 mil habitantes
+        if cidade and populacao(f) >= 100000:  # ET-RDG, 1.4.5: caixa alta a partir de 100 mil habitantes
             texto = texto.upper()
         fnt = ps.fonte("CondensedBold" if cidade else "Condensed", 10 if f["tipo"] < 5 else 8)
         c, r = tela.px(*g.centroid().asPoint())
@@ -855,7 +856,8 @@ def _prontos(b, tela, moldura_geom, escala):
         campo = "cota" if cota else "texto_edicao"
         limpar = {}
         for f in lyr.getFeatures():
-            if _vazio(f[campo]) or ("visivel" in k and f["visivel"] == 2):
+            vau = classe == "infra_elemento_viario_l" and f["tipo"] in (401, 402) and _vazio(f[campo])
+            if _vazio(f[campo]) and not vau or ("visivel" in k and f["visivel"] == 2):
                 continue
             if not cota:
                 limpar[f.id()] = {k.index("texto_edicao"): None}
@@ -863,6 +865,8 @@ def _prontos(b, tela, moldura_geom, escala):
                 limpar[f.id()][k.index("tamanho_txt")] = _corpo_area(f.geometry().area() / escala ** 2)
             g = f.geometry().intersection(moldura_geom)
             if g.isEmpty():
+                continue
+            if vau and any(i.get("vau") and i["geom"].distance(g) < 6 * escala for i in itens):  # vaus vizinhos: um texto serve aos dois
                 continue
             corpo, peso = pt, fam
             if cota and f["cota_mais_alta"] == 1:
@@ -873,7 +877,8 @@ def _prontos(b, tela, moldura_geom, escala):
                 corpo = _corpo_area(f.geometry().area() / escala ** 2)
             elif classe == "elemnat_toponimo_fisiografico_natural_p" and not _vazio(f["tamanho_txt"]):
                 corpo = f["tamanho_txt"]
-            texto = str(int(round(float(f["cota"])))) if cota else "\n".join(map(nome_proprio, str(f["texto_edicao"]).split("\n")))
+            # a carta não tem símbolo para vau: o estilo oficial o mostra só pelo texto
+            texto = str(int(round(float(f["cota"])))) if cota else "Vau" if vau else "\n".join(map(nome_proprio, str(f["texto_edicao"]).split("\n")))
             if classe == "elemnat_ilha_a":
                 texto = texto.upper()
             caixas = []
@@ -895,14 +900,14 @@ def _prontos(b, tela, moldura_geom, escala):
                 caixas.append((c - m, r - m, c + m, r + m))
             c, r = tela.px(p.x(), p.y())
             it = {"classe": classe, "fid": f.id(), "texto": texto, "grupo": "area" if classe.endswith("_a") else "ponto", "cx": c, "cy": r,
-                  "caixa": caixas[0], "caixas": caixas, "fonte": ps.fonte(peso, corpo), "nome": texto, "prioridade": prioridade,
+                  "caixa": caixas[0], "caixas": caixas, "fonte": ps.fonte(peso, corpo), "nome": texto, "prioridade": 4 if vau else prioridade, "vau": vau,
                   "tipo": 0, "na_agua": na_agua, "forcar": cota, "geom": g,
                   "linhas": classe.startswith("elemnat_toponimo") and len(texto) < 20}
             itens.append(it)
         lyr.dataProvider().changeAttributeValues(limpar)
-    sem_cota = [i for i in itens if i["classe"] != "elemnat_ponto_cotado_p"]
-    unicos, repetidos = _um_por_feicao(sem_cota, 1.0 * escala)
-    return unicos + [i for i in itens if i["classe"] == "elemnat_ponto_cotado_p"], repetidos
+    soltos = [i for i in itens if i["classe"] == "elemnat_ponto_cotado_p" or i.get("vau")]  # número ou "Vau": repetir é normal
+    unicos, repetidos = _um_por_feicao([i for i in itens if not any(i is x for x in soltos)], 1.0 * escala)
+    return unicos + soltos, repetidos
 
 
 def _vegetacao(b, tela, postos, fundo, escala, alcance_mm=8):
